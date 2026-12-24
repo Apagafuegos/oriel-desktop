@@ -1,0 +1,68 @@
+[workspace]
+resolver = "3"
+members = ["crates/*"]
+# CI puts the server for the tests here.
+exclude = ["server"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.100.1"
+license = "MIT"
+repository = "https://github.com/Apagafuegos/oriel-desktop"
+publish = false
+
+[workspace.dependencies]
+oriel-platform = { path = "crates/oriel-platform", version = "0.1.0" }
+oriel-services = { path = "crates/oriel-services", version = "0.1.0" }
+oriel-ui = { path = "crates/oriel-ui", version = "0.1.0" }
+
+# Other Oriel repositories, always by release.
+oriel-crypto = { git = "https://github.com/Apagafuegos/oriel-core", tag = "v0.5.0" }
+oriel-domain = { git = "https://github.com/Apagafuegos/oriel-core", tag = "v0.5.0" }
+oriel-store = { git = "https://github.com/Apagafuegos/oriel-core", tag = "v0.5.0" }
+oriel-theme = { git = "https://github.com/Apagafuegos/oriel-design", tag = "v1.0.0" }
+
+# GPUI is before 1.0. The three move together, and only `oriel-ui` may use them.
+gpui = "=0.3.0"
+gpui-component = "=1.0.0"
+gpui_platform = { version = "=0.3.0", default-features = false }
+
+arboard = { version = "=3.6.1", default-features = false, features = ["wayland-data-control"] }
+base64 = "0.22.1"
+dirs = "6.0.0"
+nucleo = "0.5.0"
+# With the same runtime as in gpui, because zbus has only one.
+oo7 = { version = "=0.7.3", default-features = false, features = ["async-std", "native_crypto"] }
+reqwest = { version = "0.13.1", default-features = false, features = ["json", "rustls", "http2"] }
+rustix = { version = "1.1.7", features = ["process"] }
+serde = { version = "1.0.228", features = ["derive"] }
+serde_json = "1.0.149"
+tempfile = "3.24.0"
+thiserror = "2.0.21"
+tokio = { version = "1.49.0", features = ["macros", "rt-multi-thread", "sync", "time"] }
+url = "2.5.9"
+uuid = { version = "1.20.0", features = ["serde", "v4"] }
+zbus = "=6.8.0"
+zeroize = { version = "1.9.2", features = ["derive"] }
+
+[workspace.lints.rust]
+unsafe_code = "deny"
+
+[workspace.lints.clippy]
+unwrap_used = "deny"
+expect_used = "deny"
+dbg_macro = "deny"
+print_stdout = "deny"
+print_stderr = "deny"
+
+# Deriving the key of the vault takes many seconds without optimization.
+[profile.dev.package.argon2]
+opt-level = 3
+[profile.dev.package.blake2]
+opt-level = 3
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+strip = true

@@ -1,0 +1,37 @@
+//! Everything the desktop app does without its interface: the account, the vault and its
+//! synchronization. Runs on a runtime of its own, see [`bridge`].
+
+mod account;
+mod biometrics;
+pub mod bridge;
+mod detail;
+mod error;
+mod files;
+mod net;
+mod records;
+mod search;
+mod server_url;
+mod service;
+mod sync;
+mod tokens;
+mod vault;
+
+pub use account::{Method, SignInStep};
+pub use biometrics::{MIN_PIN, Shortcut};
+pub use detail::{Field, FieldValue, ItemDetail};
+pub use error::ServiceError;
+pub use oriel_domain::models::{ItemKind, ItemSummary};
+pub use oriel_platform::{Availability, BiometricVault};
+pub use search::Search;
+pub use service::{AccountState, BiometricSetup, Event, LockReason, Service, requests};
+pub use vault::{Code, FolderName, Index};
+
+/// Text that is wiped from memory once nobody needs it.
+pub type Secret = zeroize::Zeroizing<String>;
+
+/// Milliseconds since 1970.
+pub(crate) fn now_ms() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |it| i64::try_from(it.as_millis()).unwrap_or(i64::MAX))
+}

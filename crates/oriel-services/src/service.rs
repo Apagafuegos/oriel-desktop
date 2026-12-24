@@ -1,0 +1,508 @@
+//! What the interface can ask for, and what it is told without asking.
+
+use std::path::Path;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+
+use oriel_platform::{Availability, BiometricVault};
+use serde::de::DeserializeOwned;
+use tokio::sync::Mutex;
+
+use crate::account::{Account, Accounts};
+use crate::biometrics::Shortcut;
+use crate::bridge::Events;
+use crate::files::Files;
+use crate::net::{Net, NetError};
+use crate::sync;
+use crate::tokens::TokenStore;
+use crate::vault::Vault;
+use crate::{ServiceError, now_ms};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LockReason {
+    User,
+    Idle,
+    /// The computer slept, the screen was locked or another user took over.
+    System,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Event {
+    Unlocked,
+    /// Drop everything that came from the vault.
+    Locked(LockReason),
+    /// This device was signed out on another one. The vault is locked already.
+    SignedOut,
+    /// The vault has something new.
+    VaultChanged,
+    /// The server became reachable, or stopped being so.
+    Online(bool),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum AccountState {
+    /// Nobody is signed in. Knows the last account, if there was one.
+    SignedOut(Option<(String, String)>),
+    /// `retry_at` is when the next password is accepted, if that is not now.
+    Locked {
+        server: String,
+        email: String,
+        retry_at: Option<i64>,
+        shortcut: Shortcut,
+    },
+    /// With `needs_sign_in`, the server no longer accepts this device until the user signs in.
+    Unlocked {
+        server: String,
+        email: String,
+        needs_sign_in: bool,
+    },
+}
+
+/// What the user can decide about the fingerprint.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct BiometricSetup {
+    pub availability: Availability,
+    pub shortcut: Shortcut,
+    /// The user has not said yet whether they want it, and could turn it on right now.
+    pub is_offered: bool,
+    /// Turning it on needs the master password.
+    pub needs_password: bool,
+    /// Other programs of the user could get at the key, too. The user has to know that before.
+    pub is_weak: bool,
+}
+
+pub struct Service {
+    files: Files,
+    vault: Arc<Vault>,
+    tokens: Arc<TokenStore>,
+    accounts: Mutex<Accounts>,
+    biometrics: Arc<dyn BiometricVault>,
+    /// The system shows one question at a time.
+    asking: Mutex<()>,
+    /// One at a time, so that two cannot pull the same pages.
+    syncing: Mutex<()>,
+    is_online: AtomicBool,
+    events: Events<Event>,
+}
+
+impl Service {
+    /// `folder` is created if needed. Nothing else may use it.
+    pub fn new(
+        folder: &Path,
+        biometrics: Arc<dyn BiometricVault>,
+        events: Events<Event>,
+    ) -> Result<Self, ServiceError> {
+        let files = Files::open(folder)?;
+        let vault = Arc::new(Vault::default());
+        let tokens = Arc::new(TokenStore::new(files.clone(), vault.clone()));
+        Ok(Self {
+            accounts: Mutex::new(Accounts::new(
+                files.clone(),
+                vault.clone(),
+                tokens.clone(),
+                biometrics.clone(),
+            )),
+            biometrics,
+            asking: Mutex::new(()),
+            files,
+            vault,
+            tokens,
+            syncing: Mutex::new(()),
+            is_online: AtomicBool::new(true),
+            events,
+        })
+    }
+
+    fn account(&self) -> Result<Account, ServiceError> {
+        Accounts::read(&self.files)
+            .filter(|it| !it.is_signed_out())
+            .ok_or(ServiceError::SignInNeeded)
+    }
+
+    fn set_online(&self, is_online: bool) {
+        if self.is_online.swap(is_online, Ordering::SeqCst) != is_online {
+            self.events.emit(Event::Online(is_online));
+        }
+    }
+
+    fn lock(&self, reason: LockReason) {
+        if self.vault.lock() {
+            self.events.emit(Event::Locked(reason));
+        }
+    }
+
+    /// Asks the server in the name of the user. Needs the open vault.
+    async fn get<R: DeserializeOwned>(
+        &self,
+        account: &Account,
+        net: &Net,
+        path: &str,
+    ) -> Result<R, ServiceError> {
+        let user_id = account.user_id.to_string();
+        let token = self.tokens.access(&user_id, net, None).await?;
+        let answer = match net.get(path, &token).await {
+            Err(NetError::Refused(401, _)) => {
+                let renewed = self.tokens.access(&user_id, net, Some(&token)).await?;
+                net.get(path, &renewed).await
+            }
+            answer => answer,
+        };
+        self.set_online(!matches!(answer, Err(NetError::Offline)));
+        Ok(answer?)
+    }
+
+    async fn sync(&self) -> Result<(), ServiceError> {
+        let _turn = self.syncing.lock().await;
+        let account = self.account()?;
+        let user_id = account.user_id.to_string();
+        let net = Net::new(&account.server)?;
+        let mut since = self.vault.cursor()?;
+        let mut has_changes = false;
+        let result = loop {
+            let page = match self.get(&account, &net, &sync::path(since)).await {
+                Ok(page) => page,
+                Err(error) => break Err(error),
+            };
+            match sync::apply(&self.vault, &user_id, since, page) {
+                Ok(applied) => {
+                    has_changes |= applied.has_changes;
+                    match applied.next {
+                        Some(next) => since = next,
+                        None => break Ok(()),
+                    }
+                }
+                Err(error) => break Err(error),
+            }
+        };
+        if has_changes {
+            self.events.emit(Event::VaultChanged);
+        }
+        match result {
+            Err(ServiceError::Offline) => self.set_online(false),
+            Err(ServiceError::SignedOut) => {
+                self.accounts.lock().await.forget().await?;
+                self.events.emit(Event::SignedOut);
+            }
+            _ => {}
+        }
+        result
+    }
+}
+
+/// What the interface can ask for. The answers hold no secrets, except for those of
+/// [`Reveal`](requests::Reveal) and [`GetCode`](requests::GetCode).
+pub mod requests {
+    use oriel_crypto::WrappingKey;
+    use uuid::Uuid;
+
+    use super::{
+        AccountState, Accounts, Arc, Availability, BiometricSetup, Event, LockReason, Service,
+        ServiceError, Shortcut, now_ms,
+    };
+    use crate::Secret;
+    use crate::account::{Method, SignInStep, is_pin_too_short};
+    use crate::biometrics::Saved;
+    use crate::bridge::Request;
+    use crate::detail::ItemDetail;
+    use crate::vault::{Code, Index};
+
+    pub struct GetState;
+    impl Request<Service> for GetState {
+        type Reply = AccountState;
+        async fn run(self, it: Arc<Service>) -> Result<AccountState, ServiceError> {
+            let Some(account) = Accounts::read(&it.files) else {
+                return Ok(AccountState::SignedOut(None));
+            };
+            let is_signed_out = account.is_signed_out();
+            let (server, email) = (account.server, account.email);
+            Ok(if is_signed_out {
+                AccountState::SignedOut(Some((server, email)))
+            } else if it.vault.is_open() {
+                AccountState::Unlocked {
+                    server,
+                    email,
+                    needs_sign_in: !it.tokens.exist(),
+                }
+            } else {
+                AccountState::Locked {
+                    server,
+                    email,
+                    retry_at: Accounts::retry_at(&it.files),
+                    shortcut: Saved::read(&it.files).shortcut(account.user_id),
+                }
+            })
+        }
+    }
+
+    /// Creates an account and signs in.
+    pub struct Register {
+        pub server: String,
+        pub email: String,
+        pub password: Secret,
+    }
+    impl Request<Service> for Register {
+        type Reply = SignInStep;
+        async fn run(self, it: Arc<Service>) -> Result<SignInStep, ServiceError> {
+            let mut accounts = it.accounts.lock().await;
+            let step = accounts
+                .register(&self.server, &self.email, &self.password)
+                .await?;
+            if step == SignInStep::Done {
+                it.events.emit(Event::Unlocked);
+            }
+            Ok(step)
+        }
+    }
+
+    pub struct SignIn {
+        pub server: String,
+        pub email: String,
+        pub password: Secret,
+    }
+    impl Request<Service> for SignIn {
+        type Reply = SignInStep;
+        async fn run(self, it: Arc<Service>) -> Result<SignInStep, ServiceError> {
+            let mut accounts = it.accounts.lock().await;
+            let step = accounts
+                .sign_in(&self.server, &self.email, &self.password)
+                .await?;
+            if step == SignInStep::Done {
+                it.events.emit(Event::Unlocked);
+            }
+            Ok(step)
+        }
+    }
+
+    pub struct SecondFactor {
+        pub method: Method,
+        pub code: Secret,
+    }
+    impl Request<Service> for SecondFactor {
+        type Reply = ();
+        async fn run(self, it: Arc<Service>) -> Result<(), ServiceError> {
+            it.accounts
+                .lock()
+                .await
+                .second_factor(self.method, &self.code)
+                .await?;
+            it.events.emit(Event::Unlocked);
+            Ok(())
+        }
+    }
+
+    /// Forgets a sign-in that still needs its second factor.
+    pub struct CancelSignIn;
+    impl Request<Service> for CancelSignIn {
+        type Reply = ();
+        async fn run(self, it: Arc<Service>) -> Result<(), ServiceError> {
+            it.accounts.lock().await.cancel();
+            Ok(())
+        }
+    }
+
+    pub struct Unlock {
+        pub password: Secret,
+    }
+    impl Request<Service> for Unlock {
+        type Reply = ();
+        async fn run(self, it: Arc<Service>) -> Result<(), ServiceError> {
+            it.accounts.lock().await.unlock(&self.password).await?;
+            it.biometrics.cancel().await;
+            it.events.emit(Event::Unlocked);
+            Ok(())
+        }
+    }
+
+    /// Opens the vault after the system has recognized the user. It shows its own window
+    /// meanwhile. The master password works at the same time.
+    pub struct UnlockWithBiometrics {
+        pub pin: Option<Secret>,
+    }
+    impl Request<Service> for UnlockWithBiometrics {
+        type Reply = ();
+        async fn run(self, it: Arc<Service>) -> Result<(), ServiceError> {
+            let _turn = it.asking.try_lock().map_err(|_| ServiceError::Cancelled)?;
+            let epoch = it.vault.epoch();
+            let id = Accounts::biometric_key(&it.files)?;
+            let answer = it.biometrics.release(&id.to_string()).await;
+            let accounts = it.accounts.lock().await;
+            let was_open = it.vault.is_open();
+            let result = accounts
+                .unlock_with_biometrics(epoch, id, answer, self.pin)
+                .await;
+            if result.is_err() {
+                // That may have been the last attempt.
+                Accounts::biometric_key(&it.files)?;
+            }
+            result?;
+            if !was_open {
+                it.events.emit(Event::Unlocked);
+            }
+            Ok(())
+        }
+    }
+
+    /// Closes the window of the system.
+    pub struct CancelBiometrics;
+    impl Request<Service> for CancelBiometrics {
+        type Reply = ();
+        async fn run(self, it: Arc<Service>) -> Result<(), ServiceError> {
+            it.biometrics.cancel().await;
+            Ok(())
+        }
+    }
+
+    pub struct GetBiometrics;
+    impl Request<Service> for GetBiometrics {
+        type Reply = BiometricSetup;
+        async fn run(self, it: Arc<Service>) -> Result<BiometricSetup, ServiceError> {
+            let account = it.account()?;
+            let availability = it.biometrics.availability().await;
+            let saved = Saved::read(&it.files);
+            let shortcut = saved.shortcut(account.user_id);
+            let needs_password = it.vault.fresh_key()?.is_none();
+            Ok(BiometricSetup {
+                availability,
+                shortcut,
+                is_offered: availability == Availability::Ready
+                    && shortcut == Shortcut::Off
+                    && !saved.was_offered
+                    && !needs_password,
+                needs_password,
+                is_weak: it.biometrics.is_weak(),
+            })
+        }
+    }
+
+    /// Lets the system ask for the user once, and from then on opens the vault that way too.
+    /// Fails with [`ServiceError::ConfirmationNeeded`] if it needs the master password.
+    pub struct TurnOnBiometrics {
+        pub password: Option<Secret>,
+        pub pin: Option<Secret>,
+    }
+    impl Request<Service> for TurnOnBiometrics {
+        type Reply = ();
+        async fn run(self, it: Arc<Service>) -> Result<(), ServiceError> {
+            if self.pin.as_ref().is_some_and(|it| is_pin_too_short(it)) {
+                return Err(ServiceError::WeakPassword);
+            }
+            let _turn = it.asking.try_lock().map_err(|_| ServiceError::Cancelled)?;
+            let epoch = it.vault.epoch();
+            let password = self.password.as_ref().map(|it| it.as_str());
+            let key = it
+                .accounts
+                .lock()
+                .await
+                .key_for_biometrics(password)
+                .await?;
+            let with = WrappingKey::random().map_err(|_| ServiceError::Damaged)?;
+            let id = Uuid::new_v4();
+            it.biometrics.store(&id.to_string(), with.expose()).await?;
+            let accounts = it.accounts.lock().await;
+            let result = accounts
+                .turn_on_biometrics(epoch, key, with, id, self.pin)
+                .await;
+            if result.is_err() {
+                let _ = it.biometrics.remove(&id.to_string()).await;
+            }
+            result
+        }
+    }
+
+    pub struct TurnOffBiometrics;
+    impl Request<Service> for TurnOffBiometrics {
+        type Reply = ();
+        async fn run(self, it: Arc<Service>) -> Result<(), ServiceError> {
+            it.accounts.lock().await.turn_off_biometrics()
+        }
+    }
+
+    /// Never offers it again.
+    pub struct DeclineBiometrics;
+    impl Request<Service> for DeclineBiometrics {
+        type Reply = ();
+        async fn run(self, it: Arc<Service>) -> Result<(), ServiceError> {
+            it.accounts.lock().await.decline_biometrics()
+        }
+    }
+
+    pub struct Lock(pub LockReason);
+    impl Request<Service> for Lock {
+        type Reply = ();
+        async fn run(self, it: Arc<Service>) -> Result<(), ServiceError> {
+            it.lock(self.0);
+            Ok(())
+        }
+    }
+
+    /// The names of everything in the vault.
+    pub struct GetIndex;
+    impl Request<Service> for GetIndex {
+        type Reply = Arc<Index>;
+        async fn run(self, it: Arc<Service>) -> Result<Arc<Index>, ServiceError> {
+            tokio::task::spawn_blocking(move || it.vault.index().map(Arc::new))
+                .await
+                .map_err(|_| ServiceError::Stopped)?
+        }
+    }
+
+    /// One item without its secrets.
+    pub struct GetDetail(pub String);
+    impl Request<Service> for GetDetail {
+        type Reply = ItemDetail;
+        async fn run(self, it: Arc<Service>) -> Result<ItemDetail, ServiceError> {
+            it.vault.detail(&self.0)
+        }
+    }
+
+    /// One value of an item, secret or not. For a one-time code, the code of this moment.
+    pub struct Reveal {
+        pub item_id: String,
+        pub field: String,
+    }
+    impl Request<Service> for Reveal {
+        type Reply = Secret;
+        async fn run(self, it: Arc<Service>) -> Result<Secret, ServiceError> {
+            it.vault.reveal(&self.item_id, &self.field)
+        }
+    }
+
+    pub struct GetCode(pub String);
+    impl Request<Service> for GetCode {
+        type Reply = Code;
+        async fn run(self, it: Arc<Service>) -> Result<Code, ServiceError> {
+            it.vault.code(&self.0)
+        }
+    }
+
+    /// Proves the master password for an item that asks for it. Counts for a few minutes.
+    pub struct Confirm {
+        pub item_id: String,
+        pub password: Secret,
+    }
+    impl Request<Service> for Confirm {
+        type Reply = ();
+        async fn run(self, it: Arc<Service>) -> Result<(), ServiceError> {
+            it.accounts
+                .lock()
+                .await
+                .confirm(&self.password, &self.item_id)
+                .await
+        }
+    }
+
+    /// Brings the changes of the server. Emits [`Event::VaultChanged`] if there were any.
+    pub struct Sync;
+    impl Request<Service> for Sync {
+        type Reply = ();
+        async fn run(self, it: Arc<Service>) -> Result<(), ServiceError> {
+            it.sync().await
+        }
+    }
+
+    /// Seconds until the next password is accepted.
+    #[must_use]
+    pub fn seconds_until(retry_at: i64) -> u64 {
+        u64::try_from((retry_at - now_ms() + 999) / 1000).unwrap_or_default()
+    }
+}
