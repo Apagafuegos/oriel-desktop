@@ -15,12 +15,12 @@ use oriel_ui::gpui::{
 };
 use oriel_ui::{
     Button, ButtonKind, IconButton, InputEvent, InputState, Moves, Px, Scrollbar, TextField,
-    Typeset, conceal_later, concealed, host_of, mark, masked_input, notice, palette, radius, ring,
-    space, typography, u,
+    Typeset, conceal_later, concealed, host_of, icon, mark, masked_input, notice, palette, radius,
+    ring, space, typography, u,
 };
 
 use super::eye;
-use super::look::{labels, main_field, signs, tile_of};
+use super::look::{copy_label, labels, main_field, signs, tile_of};
 use crate::Services;
 use crate::copying::{Copying, LookAt};
 use crate::texts::{Message, Text, error_text, field_label, m, seconds, t};
@@ -411,14 +411,9 @@ impl Detail {
         if let Some(id) = main_field(&item.kind)
             && let Some(field) = item.fields.iter().find(|it| it.id == id)
         {
-            let label = if id == "password" {
-                t(Text::CopyPassword)
-            } else {
-                format!("{}: {}", m(Message::ActionCopy), label_of(field)).into()
-            };
             let image = self.copy_image(id, cx);
             buttons.push(
-                Button::new("copy-main", label, ButtonKind::Primary)
+                Button::new("copy-main", copy_label(&field.id), ButtonKind::Primary)
                     .icon(image)
                     .on_click(
                         cx.listener(move |this, _, window, cx| this.copy_first(&[id], window, cx)),
@@ -543,7 +538,7 @@ impl Detail {
             .flex_col()
             .max_w(u(Px(FORM_WIDTH)))
             .gap(u(space::X3))
-            .py(u(space::X3))
+            .pb(u(space::X3))
             .child(
                 TextField::new(&self.password, m(Message::UnlockMasterPassword))
                     .disabled(self.is_busy)
@@ -614,6 +609,19 @@ impl Detail {
     ) -> (AnyElement, Vec<AnyElement>) {
         let it = palette(cx);
         let mut actions = Vec::new();
+        let is_locked = self.item.as_ref().is_some_and(|it| it.needs_confirmation);
+        if is_locked && field.value.is_secret() {
+            let lock = div()
+                .id(("locked", at))
+                .role(Role::Image)
+                .aria_label(t(Text::ItemProtected))
+                .flex()
+                .items_center()
+                .justify_center()
+                .size(u(space::X8))
+                .child(icon("state.locked", it.text_muted).size(u(Px(16.0))));
+            return (self.secret_text(field, cx), vec![lock.into_any_element()]);
+        }
         let text = |text: String| {
             div()
                 .typeset(&typography::BODY)
@@ -683,6 +691,7 @@ impl Detail {
         let is_secret = field.value.is_secret();
         let label = format!("{}: {}", m(Message::ActionCopy), target);
         IconButton::new(("copy", at), self.copy_image(&field.id, cx), label)
+            .tip(m(Message::ActionCopy))
             .on_click(cx.listener(move |this, _, _, cx| {
                 this.copy(id.clone(), target.clone(), is_secret, cx)
             }))
@@ -865,12 +874,14 @@ impl Render for Detail {
         let it = palette(cx);
         let mut body: Vec<AnyElement> = Vec::new();
         if let Some(item) = &self.item {
-            body.extend(self.main_actions(item, cx));
+            if item.needs_confirmation {
+                body.push(self.confirm_form(cx));
+            } else {
+                body.extend(self.main_actions(item, cx));
+            }
             if item.kind == ItemKind::PaymentCard {
                 body.push(self.bank_card(item, cx));
             }
-            let is_shown = |it: &&Field| !(item.needs_confirmation && it.value.is_secret());
-            let fields: Vec<_> = item.fields.iter().filter(is_shown).collect();
             let card = || {
                 div()
                     .flex()
@@ -883,16 +894,13 @@ impl Render for Detail {
                     .bg(it.surface_raised)
             };
             let mut at = 0;
-            for group in fields.chunk_by(|a, b| group_of(a) == group_of(b)) {
+            for group in item.fields.chunk_by(|a, b| group_of(a) == group_of(b)) {
                 let mut rows = Vec::new();
                 for field in group {
                     rows.push(self.row(at, field, self.is_wide, cx));
                     at += 1;
                 }
                 body.push(card().children(rows).into_any_element());
-            }
-            if item.needs_confirmation {
-                body.push(card().child(self.confirm_form(cx)).into_any_element());
             }
         }
         let content = div()

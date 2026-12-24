@@ -4,13 +4,11 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use oriel_services::requests::{DeclineBiometrics, GetBiometrics, GetIndex, TurnOnBiometrics};
-use oriel_services::{
-    Availability, BiometricSetup, Index, ItemKind, ItemSummary, Search, ServiceError,
-};
+use oriel_services::{BiometricSetup, Index, ItemSummary, Search, ServiceError};
 use oriel_ui::gpui::prelude::*;
 use oriel_ui::gpui::{
-    AnyElement, Context, Entity, EventEmitter, FocusHandle, Role, ScrollStrategy, SharedString,
-    Task, UniformListScrollHandle, Window, div, px, uniform_list,
+    AnyElement, Context, Entity, EventEmitter, FocusHandle, Role, ScrollHandle, ScrollStrategy,
+    SharedString, Task, UniformListScrollHandle, Window, div, px, uniform_list,
 };
 use oriel_ui::{
     Button, ButtonKind, IconButton, InputEvent, InputState, Moves, Px, Scrollbar, TextField,
@@ -18,7 +16,7 @@ use oriel_ui::{
 };
 
 use super::detail::{Detail, DetailEvent};
-use super::look::{main_field, short_labels, signs, tile_of};
+use super::look::{copy_label, main_field, short_labels, signs, tile_of};
 use super::nav::{NARROW_RAIL, Nav, Place, RAIL};
 use super::settings::{Changed, Settings};
 use crate::Services;
@@ -61,6 +59,8 @@ pub struct Workspace {
     focus: FocusHandle,
     list_focus: FocusHandle,
     scroll: UniformListScrollHandle,
+    /// Of the rail.
+    places: ScrollHandle,
     is_online: bool,
     needs_sign_in: bool,
     told: Option<(SharedString, Task<()>)>,
@@ -132,6 +132,7 @@ impl Workspace {
             focus: cx.focus_handle(),
             list_focus: cx.focus_handle(),
             scroll: UniformListScrollHandle::new(),
+            places: ScrollHandle::new(),
             is_online: true,
             needs_sign_in,
             told: None,
@@ -476,10 +477,7 @@ impl Workspace {
             })
             .child(
                 // Its own ground would be the one of the row.
-                tile_of(item, Px(38.0), cx)
-                    .when(is_selected && item.kind != ItemKind::Login, |this| {
-                        this.bg(it.surface_raised)
-                    }),
+                tile_of(item, Px(38.0), cx),
             )
             .child(
                 div()
@@ -520,14 +518,12 @@ impl Workspace {
     fn row_copy(&self, at: usize, item: &ItemSummary, cx: &Context<Self>) -> Option<AnyElement> {
         let field = main_field(&item.kind)?;
         let is_done = self.copying.read(cx).is_done(&item.id, field);
-        let (image, label) = match (is_done, field) {
-            (true, _) => ("action.copied", t(Text::CopyPassword)),
-            (_, "password") => ("action.copy", t(Text::CopyPassword)),
-            _ => {
-                let label = format!("{}: {}", m(Message::ActionCopy), field_label(field));
-                ("action.copy", label.into())
-            }
+        let image = if is_done {
+            "action.copied"
+        } else {
+            "action.copy"
         };
+        let label = copy_label(field);
         let id = item.id.clone();
         let button = IconButton::new(("row-copy", at), image, label).on_click(cx.listener(
             move |this, _, _, cx| {
@@ -682,8 +678,8 @@ impl Render for Workspace {
             self.index.clone(),
             self.place.clone(),
             is_narrow,
-            self.setup
-                .is_some_and(|it| it.availability != Availability::Unsupported),
+            self.setup.is_some(),
+            self.places.clone(),
             move |place, window, cx| {
                 let _ = this.update(cx, |this, cx| this.go(place, window, cx));
             },

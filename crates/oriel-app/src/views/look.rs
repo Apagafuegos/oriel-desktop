@@ -19,6 +19,16 @@ pub fn main_field(kind: &ItemKind) -> Option<&'static str> {
     }
 }
 
+/// Says what a button does that copies the main field.
+pub fn copy_label(field: &str) -> SharedString {
+    t(match field {
+        "number" => Text::CopyNumber,
+        "key" => Text::CopyKey,
+        "public_key" => Text::CopyPublicKey,
+        _ => Text::CopyPassword,
+    })
+}
+
 pub fn tile_of(item: &ItemSummary, size: Px, cx: &App) -> Div {
     let letter = item.name.chars().find(|it| it.is_alphanumeric());
     let letter = letter.map(|it| SharedString::from(it.to_uppercase().to_string()));

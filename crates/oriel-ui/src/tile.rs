@@ -59,8 +59,8 @@ pub fn tile(look: Look, size: Px, cx: &App) -> Div {
             .bg(it.brand_active)
             .child(letter(name, it.mark_middle)),
         Look::Icon(name) => square
-            .bg(it.surface_selected)
-            .child(icon(name, it.text_brand).size(u(Px(size.0 * 0.54)))),
+            .bg(it.brand_active)
+            .child(icon(name, it.mark_middle).size(u(Px(size.0 * 0.54)))),
     }
 }
 

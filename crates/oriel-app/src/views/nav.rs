@@ -2,7 +2,10 @@
 
 use oriel_services::{Index, ItemKind, ItemSummary};
 use oriel_ui::gpui::prelude::*;
-use oriel_ui::gpui::{AnyElement, App, ClickEvent, ElementId, Role, SharedString, Window, div};
+use oriel_ui::gpui::{
+    AnyElement, App, ClickEvent, ElementId, Hsla, Role, ScrollHandle, SharedString, Window, canvas,
+    div, fill, linear_color_stop, linear_gradient,
+};
 use oriel_ui::{Moves, Px, Typeset, icon, mark, palette, radius, space, tooltip, typography, u};
 
 use crate::copying::keys;
@@ -88,6 +91,28 @@ impl Place {
     }
 }
 
+/// Lets the last places fade away while there are more of them below.
+fn more_below(scroll: ScrollHandle, ground: Hsla) -> impl IntoElement {
+    let draw = move |bounds, (), window: &mut Window, _: &mut App| {
+        let left = f32::from(scroll.max_offset().y + scroll.offset().y);
+        if left > 1.0 {
+            let (from, to) = (ground.opacity(0.0), ground);
+            let fade = linear_gradient(
+                180.0,
+                linear_color_stop(from, 0.0),
+                linear_color_stop(to, 1.0),
+            );
+            window.paint_quad(fill(bounds, fade));
+        }
+    };
+    canvas(|_, _, _| (), draw)
+        .absolute()
+        .left_0()
+        .bottom_0()
+        .w_full()
+        .h(u(Px(36.0)))
+}
+
 type OnGo = std::rc::Rc<dyn Fn(Place, &mut Window, &mut App)>;
 type OnLock = Box<dyn Fn(&ClickEvent, &mut Window, &mut App)>;
 
@@ -97,6 +122,7 @@ pub struct Nav {
     place: Place,
     is_narrow: bool,
     has_settings: bool,
+    scroll: ScrollHandle,
     on_go: OnGo,
     on_lock: OnLock,
 }
@@ -107,6 +133,7 @@ impl Nav {
         place: Place,
         is_narrow: bool,
         has_settings: bool,
+        scroll: ScrollHandle,
         on_go: impl Fn(Place, &mut Window, &mut App) + 'static,
         on_lock: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
     ) -> Self {
@@ -115,6 +142,7 @@ impl Nav {
             place,
             is_narrow,
             has_settings,
+            scroll,
             on_go: std::rc::Rc::new(on_go),
             on_lock: Box::new(on_lock),
         }
@@ -136,6 +164,8 @@ impl Nav {
             it.rail_muted
         };
         let is_narrow = self.is_narrow;
+        // Without their names, all folders and all tags would look the same.
+        let is_named = is_narrow && matches!(image, FOLDER | TAG);
         let entry_label = label.clone();
         div()
             .id(id)
@@ -148,8 +178,14 @@ impl Nav {
             .flex_none()
             .items_center()
             .gap(u(space::X3))
-            .h(u(Px(36.0)))
-            .px(u(Px(if is_narrow { 6.0 } else { 10.0 })))
+            .h(u(Px(if is_named { 42.0 } else { 32.0 })))
+            .px(u(Px(if is_named {
+                0.0
+            } else if is_narrow {
+                6.0
+            } else {
+                10.0
+            })))
             .rounded(u(radius::MD))
             .cursor_pointer()
             .typeset(&typography::LABEL)
@@ -172,10 +208,19 @@ impl Nav {
             // Inside, because the scrolling list would cut off a ring around it.
             .focus_visible(move |this| this.border_color(it.rail_fg))
             .map(|this| {
-                // Without their names, all folders and all tags would look the same.
-                if is_narrow && matches!(image, FOLDER | TAG) {
-                    let start: String = label.trim().chars().take(2).collect();
-                    this.justify_center().child(div().relative().child(start))
+                if is_named {
+                    let name = div()
+                        .relative()
+                        .max_w_full()
+                        .truncate()
+                        .text_size(u(Px(10.0)))
+                        .line_height(u(Px(12.0)))
+                        .child(label.clone());
+                    this.flex_col()
+                        .justify_center()
+                        .gap(u(Px(2.0)))
+                        .child(icon(image, color).relative().size(u(Px(16.0))))
+                        .child(name)
                 } else {
                     this.child(icon(image, color).relative())
                 }
@@ -234,7 +279,7 @@ impl Nav {
         let heading = |text: Text| {
             div()
                 .flex_none()
-                .pt(u(space::X4))
+                .pt(u(space::X3))
                 .pb(u(space::X1))
                 .px(u(space::X3))
                 .typeset(&typography::CAPTION)
@@ -305,15 +350,25 @@ impl Nav {
             )
             .child(
                 div()
-                    .id("places")
-                    .role(Role::Navigation)
+                    .relative()
                     .flex()
                     .flex_col()
                     .flex_1()
                     .min_h_0()
-                    .gap(u(Px(2.0)))
-                    .overflow_y_scroll()
-                    .children(places),
+                    .child(
+                        div()
+                            .id("places")
+                            .role(Role::Navigation)
+                            .flex()
+                            .flex_col()
+                            .flex_1()
+                            .min_h_0()
+                            .gap(u(Px(2.0)))
+                            .overflow_y_scroll()
+                            .track_scroll(&self.scroll)
+                            .children(places),
+                    )
+                    .child(more_below(self.scroll, it.rail_base)),
             )
             .child(
                 div()
