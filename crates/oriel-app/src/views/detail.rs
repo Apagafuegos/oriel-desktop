@@ -1,24 +1,28 @@
 //! One item: all its fields, with the secret ones concealed until the user asks for them.
 
 use std::collections::HashMap;
+use std::sync::Arc;
 use std::time::Duration;
 
 use oriel_services::requests::{Confirm, GetCode, GetDetail, Reveal};
-use oriel_services::{Field, FieldValue, ItemDetail, Secret, ServiceError};
+use oriel_services::{
+    Field, FieldValue, Index, ItemDetail, ItemKind, ItemSummary, Secret, ServiceError,
+};
 use oriel_ui::gpui::prelude::*;
 use oriel_ui::gpui::{
-    AnyElement, Context, Entity, EventEmitter, Role, ScrollHandle, SharedString, Subscription,
-    Task, Window, div,
+    Animation, AnimationExt, AnyElement, Context, Entity, EventEmitter, Role, ScrollHandle,
+    SharedString, Subscription, Task, Window, div,
 };
 use oriel_ui::{
-    Button, ButtonKind, IconButton, InputEvent, InputState, Px, Scrollbar, TextField, Typeset,
-    conceal_later, concealed, icon, masked_input, notice, palette, space, typography, u,
+    Button, ButtonKind, IconButton, InputEvent, InputState, Moves, Px, Scrollbar, TextField,
+    Typeset, conceal_later, concealed, host_of, icon, mark, masked_input, notice, palette, radius,
+    ring, space, typography, u,
 };
 
 use super::eye;
-use super::nav::icon_of;
+use super::look::{copy_label, labels, main_field, signs, tile_of};
 use crate::Services;
-use crate::copying::{ConfirmAgain, Copying};
+use crate::copying::{Copying, LookAt};
 use crate::texts::{Message, Text, error_text, field_label, m, seconds, t};
 
 /// Longer lines are hard to read, and take the buttons far from their values.
@@ -27,6 +31,10 @@ const WIDTH: f32 = 720.0;
 const LABEL_WIDTH: f32 = 176.0;
 /// As wide as the form that unlocks the vault.
 const FORM_WIDTH: f32 = 360.0;
+const TILE: f32 = 60.0;
+/// A bank card is this wide, and as high as real ones are.
+const CARD: f32 = 340.0;
+const CARD_HEIGHT: f32 = 214.0;
 
 pub enum DetailEvent {
     Back,
@@ -38,7 +46,9 @@ impl EventEmitter<DetailEvent> for Detail {}
 pub struct Detail {
     services: Services,
     copying: Entity<Copying>,
-    item_id: String,
+    /// What the list knows. It is there from the start.
+    summary: ItemSummary,
+    index: Arc<Index>,
     item: Option<ItemDetail>,
     error: Option<SharedString>,
     /// Shows a button that goes back to the list.
@@ -58,6 +68,9 @@ pub struct Detail {
     code: Option<Secret>,
     /// The seconds left on it.
     code_left: u64,
+    code_period: u64,
+    /// How many codes there have been.
+    code_count: usize,
     code_error: Option<SharedString>,
     /// Goes up when the item is read, so that an answer to an older read no longer counts.
     visit: u64,
@@ -73,14 +86,16 @@ impl Detail {
     pub fn new(
         services: Services,
         copying: Entity<Copying>,
-        item_id: String,
+        summary: ItemSummary,
+        index: Arc<Index>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
         let mut this = Self {
             services,
             copying,
-            item_id,
+            summary,
+            index,
             item: None,
             error: None,
             can_go_back: false,
@@ -93,6 +108,8 @@ impl Detail {
             revealed: HashMap::new(),
             code: None,
             code_left: 0,
+            code_period: 30,
+            code_count: 0,
             code_error: None,
             visit: 0,
             hide: 0,
@@ -102,8 +119,13 @@ impl Detail {
         };
         this.listen(window, cx);
         this.load(cx);
-        cx.subscribe(&this.copying, |this, _, _: &ConfirmAgain, cx| this.load(cx))
-            .detach();
+        cx.subscribe(&this.copying, |this, _, LookAt(item_id), cx| {
+            if *item_id == this.summary.id {
+                this.load(cx);
+            }
+        })
+        .detach();
+        cx.observe(&this.copying, |_, _, cx| cx.notify()).detach();
         this._activation = vec![cx.observe_window_activation(window, |this, window, cx| {
             if !window.is_window_active() {
                 this.conceal_all(cx);
@@ -124,7 +146,14 @@ impl Detail {
         ];
     }
 
-    /// Reads the item again, as after a change of the vault.
+    /// After a change of the vault.
+    pub fn renew(&mut self, summary: ItemSummary, index: Arc<Index>, cx: &mut Context<Self>) {
+        self.summary = summary;
+        self.index = index;
+        self.load(cx);
+    }
+
+    /// Reads the item again.
     pub fn load(&mut self, cx: &mut Context<Self>) {
         self.visit += 1;
         self.hide += 1;
@@ -134,7 +163,7 @@ impl Detail {
         self.code_error = None;
         self.error = None;
         self.password_error = None;
-        let item = self.services.call(GetDetail(self.item_id.clone()));
+        let item = self.services.call(GetDetail(self.summary.id.clone()));
         let visit = self.visit;
         cx.spawn(async move |this, cx| {
             let item = item.await;
@@ -168,7 +197,7 @@ impl Detail {
     fn start_code(&mut self, cx: &mut Context<Self>) {
         self.code_visit += 1;
         let (visit, code_visit) = (self.visit, self.code_visit);
-        let item_id = self.item_id.clone();
+        let item_id = self.summary.id.clone();
         let services = self.services.clone();
         cx.spawn(async move |this, cx| {
             let mut left = 0;
@@ -183,6 +212,8 @@ impl Detail {
                         match answer {
                             Ok(code) => {
                                 this.code_left = code.remaining_secs;
+                                this.code_period = code.period_secs.max(1);
+                                this.code_count += 1;
                                 this.code = Some(code.text);
                                 this.code_error = None;
                                 Some(this.code_left)
@@ -224,7 +255,7 @@ impl Detail {
         }
         let password = Secret::new(self.password.read(cx).value().to_string());
         let answer = self.services.call(Confirm {
-            item_id: self.item_id.clone(),
+            item_id: self.summary.id.clone(),
             password,
         });
         self.is_busy = true;
@@ -261,7 +292,7 @@ impl Detail {
             return;
         }
         let answer = self.services.call(Reveal {
-            item_id: self.item_id.clone(),
+            item_id: self.summary.id.clone(),
             field: field.to_owned(),
         });
         let (visit, hide) = (self.visit, self.hide);
@@ -304,14 +335,14 @@ impl Detail {
 
     /// Copies one field.
     fn copy(&self, field_id: String, label: SharedString, is_secret: bool, cx: &mut Context<Self>) {
-        let item_id = self.item_id.clone();
+        let item_id = self.summary.id.clone();
         self.copying.update(cx, |it, cx| {
             it.copy(&item_id, &field_id, label, is_secret, cx);
         });
     }
 
     /// Copies the first of these fields that the item has.
-    pub fn copy_first(&mut self, fields: &[&str], window: &mut Window, cx: &mut Context<Self>) {
+    pub fn copy_first(&self, fields: &[&str], window: &mut Window, cx: &mut Context<Self>) {
         let Some(item) = &self.item else {
             return;
         };
@@ -330,25 +361,18 @@ impl Detail {
         self.copy(field_id, label, is_secret, cx);
     }
 
-    /// The name of the item, and the way back.
+    /// The name of the item, what it is sorted under, and the way back.
     fn header(&self, cx: &mut Context<Self>) -> AnyElement {
         let it = palette(cx);
-        let Some(item) = &self.item else {
-            return div().into_any_element();
-        };
-        let mut header = div()
+        let item = &self.summary;
+        let back = self.can_go_back.then(|| {
+            IconButton::new("back", "action.back", t(Text::ItemBack))
+                .on_click(cx.listener(|_, _, _, cx| cx.emit(DetailEvent::Back)))
+        });
+        let name = div()
             .flex()
             .items_center()
-            .gap(u(space::X3))
-            .pb(u(space::X4));
-        if self.can_go_back {
-            header = header.child(
-                IconButton::new("back", "action.back", t(Text::ItemBack))
-                    .on_click(cx.listener(|_, _, _, cx| cx.emit(DetailEvent::Back))),
-            );
-        }
-        header
-            .child(icon(icon_of(&item.kind), it.text_muted))
+            .gap(u(space::X2))
             .child(
                 div()
                     .id("detail-name")
@@ -357,16 +381,145 @@ impl Detail {
                     .min_w_0()
                     .child(item.name.clone()),
             )
-            .when(item.favorite, |this| {
-                this.child(
-                    div()
-                        .id("favorite")
-                        .role(Role::Image)
-                        .aria_label(t(Text::NavFavorites))
-                        .flex_none()
-                        .child(icon("vault.favorites/filled", it.text_muted).size(u(Px(16.0)))),
-                )
+            .children(signs(item, cx));
+        div()
+            .flex()
+            .items_center()
+            .gap(u(space::X4))
+            .pb(u(space::X5))
+            .children(back)
+            .child(tile_of(item, Px(TILE), cx))
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .flex_1()
+                    .min_w_0()
+                    .gap(u(space::X1))
+                    .typeset(&typography::LABEL)
+                    .text_color(it.text_muted)
+                    .child(name.text_color(it.text_default))
+                    .children(labels(item, &self.index, cx)),
+            )
+            .enters("header", space::X2)
+            .into_any_element()
+    }
+
+    /// What people mostly come for.
+    fn main_actions(&self, item: &ItemDetail, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let mut buttons = Vec::new();
+        if let Some(id) = main_field(&item.kind)
+            && let Some(field) = item.fields.iter().find(|it| it.id == id)
+        {
+            let image = self.copy_image(id, cx);
+            buttons.push(
+                Button::new("copy-main", copy_label(&field.id), ButtonKind::Primary)
+                    .icon(image)
+                    .on_click(
+                        cx.listener(move |this, _, window, cx| this.copy_first(&[id], window, cx)),
+                    )
+                    .into_any_element(),
+            );
+        }
+        let addresses = item.fields.iter().filter_map(|it| match &it.value {
+            FieldValue::Address(value) => web_address(value),
+            _ => None,
+        });
+        if let Some(address) = addresses.into_iter().next() {
+            buttons.push(
+                Button::new("open", t(Text::ItemOpen), ButtonKind::Secondary)
+                    .icon("action.openExternal")
+                    .on_click(move |_, _, cx| cx.open_url(&address))
+                    .into_any_element(),
+            );
+        }
+        if buttons.is_empty() {
+            return None;
+        }
+        let row = div().flex().flex_wrap().gap(u(space::X2));
+        Some(row.children(buttons).into_any_element())
+    }
+
+    fn copy_image(&self, field: &str, cx: &Context<Self>) -> &'static str {
+        if self.copying.read(cx).is_done(&self.summary.id, field) {
+            "action.copied"
+        } else {
+            "action.copy"
+        }
+    }
+
+    /// A payment card as it looks in a wallet. The fields below it say the same.
+    fn bank_card(&self, item: &ItemDetail, cx: &mut Context<Self>) -> AnyElement {
+        let it = palette(cx);
+        let text = |id: &str| {
+            item.fields.iter().find_map(|it| match &it.value {
+                FieldValue::Text(value) if it.id == id => Some(value.clone()),
+                _ => None,
             })
+        };
+        let subtitle = self.summary.subtitle.as_deref().unwrap_or_default();
+        let last = subtitle.split_once('*').map_or("••••", |it| it.1);
+        let number = match self.revealed.get("number") {
+            Some((number, _)) => grouped(number.as_str()),
+            None => format!("•••• •••• •••• {last}"),
+        };
+        let faint = it.mark_middle.opacity(0.07);
+        div()
+            .relative()
+            .flex()
+            .flex_col()
+            .flex_none()
+            .justify_between()
+            .w(u(Px(CARD)))
+            .max_w_full()
+            .h(u(Px(CARD_HEIGHT)))
+            .p(u(space::X5))
+            .rounded(u(radius::XL))
+            .overflow_hidden()
+            .bg(it.brand)
+            .border_1()
+            .border_color(it.brand_active)
+            .text_color(it.mark_middle)
+            .child(
+                div()
+                    .absolute()
+                    .left(u(Px((CARD - 400.0) / 2.0)))
+                    .top(u(Px((CARD_HEIGHT - 400.0) / 2.0)))
+                    .child(mark(Px(400.0), faint, faint)),
+            )
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .typeset(&typography::TITLE)
+                    .child(text("brand").unwrap_or_default())
+                    .child(mark(Px(30.0), it.mark_side, it.mark_middle)),
+            )
+            .child(
+                div()
+                    .typeset(&typography::SECRET)
+                    .text_size(u(Px(20.0)))
+                    .child(number),
+            )
+            .child(
+                div()
+                    .flex()
+                    .justify_between()
+                    .gap(u(space::X4))
+                    .typeset(&typography::LABEL)
+                    .child(
+                        div()
+                            .min_w_0()
+                            .truncate()
+                            .child(text("cardholder_name").unwrap_or_default()),
+                    )
+                    .child(
+                        div()
+                            .typeset(&typography::SECRET)
+                            .child(text("expires").map_or_else(String::new, |it| short_date(&it))),
+                    ),
+            )
             .into_any_element()
     }
 
@@ -385,7 +538,7 @@ impl Detail {
             .flex_col()
             .max_w(u(Px(FORM_WIDTH)))
             .gap(u(space::X3))
-            .pt(u(space::X5))
+            .pb(u(space::X3))
             .child(
                 TextField::new(&self.password, m(Message::UnlockMasterPassword))
                     .disabled(self.is_busy)
@@ -456,6 +609,19 @@ impl Detail {
     ) -> (AnyElement, Vec<AnyElement>) {
         let it = palette(cx);
         let mut actions = Vec::new();
+        let is_locked = self.item.as_ref().is_some_and(|it| it.needs_confirmation);
+        if is_locked && field.value.is_secret() {
+            let lock = div()
+                .id(("locked", at))
+                .role(Role::Image)
+                .aria_label(t(Text::ItemProtected))
+                .flex()
+                .items_center()
+                .justify_center()
+                .size(u(space::X8))
+                .child(icon("state.locked", it.text_muted).size(u(Px(16.0))));
+            return (self.secret_text(field, cx), vec![lock.into_any_element()]);
+        }
         let text = |text: String| {
             div()
                 .typeset(&typography::BODY)
@@ -471,7 +637,16 @@ impl Detail {
                 .child(value.clone())
                 .into_any_element(),
             FieldValue::Text(value) => text(value.clone()),
-            FieldValue::Address(value) => text(display_address(value)),
+            FieldValue::Address(value) => {
+                if let Some(address) = web_address(value) {
+                    actions.push(
+                        IconButton::new(("open", at), "action.openExternal", t(Text::ItemOpen))
+                            .on_click(move |_, _, cx| cx.open_url(&address))
+                            .into_any_element(),
+                    );
+                }
+                text(display_address(value))
+            }
             FieldValue::Flag(is_set) => {
                 let text = if *is_set {
                     t(Text::ValueYes)
@@ -487,7 +662,10 @@ impl Detail {
                 actions.push(self.reveal_button(at, field, cx));
                 self.secret_text(field, cx)
             }
-            FieldValue::Code => self.code_text(cx),
+            FieldValue::Code => {
+                actions.extend(self.countdown(cx));
+                self.code_text(cx)
+            }
         };
         if !matches!(field.value, FieldValue::Flag(_)) {
             actions.push(self.copy_button(at, field, cx));
@@ -512,7 +690,8 @@ impl Detail {
         let target = label_of(field);
         let is_secret = field.value.is_secret();
         let label = format!("{}: {}", m(Message::ActionCopy), target);
-        IconButton::new(("copy", at), "action.copy", label)
+        IconButton::new(("copy", at), self.copy_image(&field.id, cx), label)
+            .tip(m(Message::ActionCopy))
             .on_click(cx.listener(move |this, _, _, cx| {
                 this.copy(id.clone(), target.clone(), is_secret, cx)
             }))
@@ -534,24 +713,67 @@ impl Detail {
         }
     }
 
+    /// The time that the code is still good for.
+    fn countdown(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        self.code.as_ref()?;
+        let it = palette(cx);
+        let (left, period) = (self.code_left, self.code_period);
+        let part = |left: u64| {
+            let left = Duration::from_secs(left).as_secs_f32();
+            left / Duration::from_secs(period).as_secs_f32()
+        };
+        let place = div()
+            .absolute()
+            .inset_0()
+            .flex()
+            .items_center()
+            .justify_center();
+        let (color, ground) = (it.text_brand, it.surface_subtle);
+        let circle = if cx.reduce_motion() {
+            place
+                .child(ring(part(left), color, ground))
+                .into_any_element()
+        } else {
+            // From one second to the next, so that it is right again after the computer has slept.
+            let second = Animation::new(Duration::from_secs(1)).with_max_fps(20.0);
+            let (from, to) = (part(left), part(left.saturating_sub(1)));
+            place
+                .with_animation(("ring", left), second, move |this, at| {
+                    this.child(ring(from + (to - from) * at, color, ground))
+                })
+                .into_any_element()
+        };
+        Some(
+            div()
+                .id("countdown")
+                .role(Role::Image)
+                .aria_label(seconds(Message::TotpExpiresIn, left))
+                .relative()
+                .flex()
+                .flex_none()
+                .items_center()
+                .justify_center()
+                .size(u(space::X8))
+                .child(circle)
+                .child(
+                    div()
+                        .relative()
+                        .typeset(&typography::CAPTION)
+                        .text_size(u(Px(11.0)))
+                        .text_color(it.text_muted)
+                        .child(left.to_string()),
+                )
+                .into_any_element(),
+        )
+    }
+
     fn code_text(&self, cx: &mut Context<Self>) -> AnyElement {
         let it = palette(cx);
         match (&self.code, &self.code_error) {
             (Some(code), _) => div()
-                .flex()
-                .items_center()
-                .gap(u(space::X2))
-                .child(
-                    div()
-                        .typeset(&typography::SECRET_LARGE)
-                        .child(spaced(code.as_str())),
-                )
-                .child(
-                    div()
-                        .typeset(&typography::CAPTION)
-                        .text_color(it.text_muted)
-                        .child(seconds(Message::TotpExpiresIn, self.code_left)),
-                )
+                .typeset(&typography::SECRET_LARGE)
+                .child(spaced(code.as_str()))
+                .enters(("code", self.code_count), space::X2)
                 .into_any_element(),
             (None, Some(error)) => div()
                 .typeset(&typography::BODY)
@@ -572,6 +794,58 @@ fn label_of(field: &Field) -> SharedString {
     match field.name.as_deref() {
         Some(name) if !name.is_empty() => name.to_owned().into(),
         _ => field_label(&field.id),
+    }
+}
+
+/// Fields that belong together are on one card.
+fn group_of(field: &Field) -> u8 {
+    match field.id.split('/').next() {
+        Some("uri") => 1,
+        Some("custom") => 2,
+        Some("notes") => 3,
+        _ => 0,
+    }
+}
+
+/// What the browser can open. Items may have other addresses, such as those of apps.
+fn web_address(text: &str) -> Option<String> {
+    host_of(text)?;
+    Some(if text.contains("://") {
+        text.to_owned()
+    } else {
+        format!("https://{text}")
+    })
+}
+
+/// The number of a card as it is on the card, such as `4111 1111 1111 1111`.
+fn grouped(number: &str) -> String {
+    let digits: Vec<_> = number
+        .chars()
+        .filter(|it| !matches!(it, ' ' | '-'))
+        .collect();
+    // American Express has its own: `3782 822463 10005`.
+    let gaps: &[usize] = if digits.len() == 15 {
+        &[4, 10]
+    } else {
+        &[4, 8, 12, 16]
+    };
+    let mut text = String::new();
+    for (at, digit) in digits.into_iter().enumerate() {
+        if gaps.contains(&at) {
+            text.push(' ');
+        }
+        text.push(digit);
+    }
+    text
+}
+
+/// `04 / 2029` as it is on a card.
+fn short_date(text: &str) -> String {
+    match text.split_once(" / ") {
+        Some((month, year)) if year.len() == 4 && year.is_ascii() => {
+            format!("{month}/{}", &year[2..])
+        }
+        _ => text.to_owned(),
     }
 }
 
@@ -600,13 +874,33 @@ impl Render for Detail {
         let it = palette(cx);
         let mut body: Vec<AnyElement> = Vec::new();
         if let Some(item) = &self.item {
-            let is_shown = |it: &&Field| !(item.needs_confirmation && it.value.is_secret());
-            let fields: Vec<_> = item.fields.iter().filter(is_shown).collect();
-            for (at, field) in fields.iter().enumerate() {
-                body.push(self.row(at, field, self.is_wide, cx));
-            }
             if item.needs_confirmation {
                 body.push(self.confirm_form(cx));
+            } else {
+                body.extend(self.main_actions(item, cx));
+            }
+            if item.kind == ItemKind::PaymentCard {
+                body.push(self.bank_card(item, cx));
+            }
+            let card = || {
+                div()
+                    .flex()
+                    .flex_col()
+                    .px(u(space::X4))
+                    .py(u(space::X2))
+                    .rounded(u(radius::XL))
+                    .border_1()
+                    .border_color(it.border_divider)
+                    .bg(it.surface_raised)
+            };
+            let mut at = 0;
+            for group in item.fields.chunk_by(|a, b| group_of(a) == group_of(b)) {
+                let mut rows = Vec::new();
+                for field in group {
+                    rows.push(self.row(at, field, self.is_wide, cx));
+                    at += 1;
+                }
+                body.push(card().children(rows).into_any_element());
             }
         }
         let content = div()
@@ -630,7 +924,10 @@ impl Render for Detail {
                             .clone()
                             .map(|text| notice("detail-error", text, cx)),
                     )
-                    .children(body),
+                    .when(self.item.is_some(), |this| {
+                        let body = div().flex().flex_col().gap(u(space::X3)).children(body);
+                        this.child(body.enters("body", space::X3))
+                    }),
             );
         div()
             .relative()

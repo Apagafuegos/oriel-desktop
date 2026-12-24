@@ -42,6 +42,9 @@ pub struct Palette {
     pub focus: Hsla,
     pub mark_side: Hsla,
     pub mark_middle: Hsla,
+    /// The slate of the app icon and a lighter one. The same in every appearance.
+    pub brand: Hsla,
+    pub brand_active: Hsla,
     pub rail_base: Hsla,
     pub rail_active: Hsla,
     pub rail_fg: Hsla,
@@ -81,6 +84,8 @@ impl Palette {
             focus: color(it.focus_indicator),
             mark_side: color(it.brand_pane),
             mark_middle: color(it.brand_light),
+            brand: color(it.brand_anchor),
+            brand_active: color(LIGHT.rail_active),
             rail_base: color(it.rail_base),
             rail_active: color(it.rail_active),
             rail_fg: color(it.rail_fg),
@@ -129,6 +134,8 @@ pub fn set_appearance(appearance: Appearance, cx: &mut App) {
     theme.colors.popover = it.surface_raised;
     theme.colors.popover_foreground = it.text_default;
     theme.colors.border = it.border_divider;
+    // Tooltips take their ground from here.
+    theme.tokens.popover = it.surface_raised.into();
     cx.refresh_windows();
 }
 

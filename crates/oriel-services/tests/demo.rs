@@ -80,7 +80,7 @@ fn demo() {
                 } }),
             ),
             json!({
-                "favorite": true, "folder_id": family,
+                "favorite": true, "folder_id": family, "tags": ["shopping"],
                 "notes": "Member since 2019.\nThe shop at the harbor gives 10 % off.",
                 "fields": [
                     { "name": "Member number", "kind": "text", "value": "HB-204518" },
@@ -141,10 +141,70 @@ fn demo() {
             } }),
         ),
     ];
+    for (name, user, host, more) in [
+        (
+            "GitHub",
+            "jane84",
+            "github.com",
+            json!({ "folder_id": work, "tags": ["dev", "work"], "favorite": true }),
+        ),
+        (
+            "GitLab",
+            "jane84",
+            "gitlab.com",
+            json!({ "folder_id": work, "tags": ["dev"] }),
+        ),
+        (
+            "Netflix",
+            "jane@example.com",
+            "netflix.com",
+            json!({ "folder_id": family, "tags": ["streaming", "shared"] }),
+        ),
+        (
+            "Spotify",
+            "jane@example.com",
+            "open.spotify.com",
+            json!({ "tags": ["streaming"] }),
+        ),
+        (
+            "PayPal",
+            "jane@example.com",
+            "paypal.com",
+            json!({ "tags": ["money"] }),
+        ),
+        (
+            "Amazon",
+            "jane@example.com",
+            "amazon.com",
+            json!({ "tags": ["shopping"] }),
+        ),
+        ("Discord", "jane84", "discord.com", json!({})),
+        ("Reddit", "jane84", "reddit.com", json!({})),
+        (
+            "Airbnb",
+            "jane@example.com",
+            "airbnb.com",
+            json!({ "folder_id": family, "tags": ["travel"] }),
+        ),
+        (
+            "Booking.com",
+            "jane@example.com",
+            "booking.com",
+            json!({ "tags": ["travel"] }),
+        ),
+        (
+            "Figma",
+            "jane@example.com",
+            "figma.com",
+            json!({ "folder_id": work, "tags": ["work"] }),
+        ),
+    ] {
+        items.push(with(login(name, user, host), more));
+    }
     let many = std::env::var("ORIEL_DEMO_ITEMS")
         .ok()
         .and_then(|it| it.parse().ok());
-    for at in 0..many.unwrap_or(24) {
+    for at in 0..many.unwrap_or(0) {
         let name = ["Garden shop", "Train club", "Photo prints", "Bike rental"][at % 4];
         let host = format!("shop{at}.example");
         items.push(login(

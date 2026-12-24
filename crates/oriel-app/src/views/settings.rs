@@ -1,14 +1,17 @@
-//! What the user can decide. For now, how the vault opens.
+//! Whose vault it is, and what the user can decide. For now, how the vault opens.
 
-use oriel_services::requests::{TurnOffBiometrics, TurnOnBiometrics};
-use oriel_services::{Availability, BiometricSetup, MIN_PIN, Secret, ServiceError, Shortcut};
+use oriel_services::requests::{GetState, TurnOffBiometrics, TurnOnBiometrics};
+use oriel_services::{
+    AccountState, Availability, BiometricSetup, MIN_PIN, Secret, ServiceError, Shortcut,
+};
 use oriel_ui::gpui::prelude::*;
 use oriel_ui::gpui::{
-    AnyElement, Context, Entity, EventEmitter, Role, SharedString, Subscription, Window, div,
+    AnyElement, App, Context, Div, Entity, EventEmitter, Role, SharedString, Subscription, Window,
+    div,
 };
 use oriel_ui::{
     Button, ButtonKind, InputEvent, InputState, Px, TextField, Typeset, icon, masked_input, notice,
-    palette, space, typography, u,
+    palette, radius, space, typography, u,
 };
 
 use super::eye;
@@ -24,6 +27,8 @@ impl EventEmitter<Changed> for Settings {}
 pub struct Settings {
     services: Services,
     setup: BiometricSetup,
+    /// The email address and the server.
+    account: Option<(String, String)>,
     pin: Entity<InputState>,
     password: Entity<InputState>,
     /// What is in the two fields.
@@ -43,6 +48,7 @@ impl Settings {
         let mut this = Self {
             services,
             setup,
+            account: None,
             pin: masked_input(window, cx),
             password: masked_input(window, cx),
             is_shown: false,
@@ -51,7 +57,47 @@ impl Settings {
             _enter: Vec::new(),
         };
         this.listen(window, cx);
+        let state = this.services.call(GetState);
+        cx.spawn(async move |this, cx| {
+            let Ok(AccountState::Unlocked { server, email, .. }) = state.await else {
+                return;
+            };
+            let _ = this.update(cx, |this, cx| {
+                this.account = Some((email, server));
+                cx.notify();
+            });
+        })
+        .detach();
         this
+    }
+
+    /// Whether this computer has anything to do with fingerprints.
+    fn has_fingerprint(&self) -> bool {
+        let none = [Availability::Unsupported, Availability::NoReader];
+        self.setup.shortcut != Shortcut::Off || !none.contains(&self.setup.availability)
+    }
+
+    fn account(&self, cx: &mut Context<Self>) -> Option<Div> {
+        let (email, server) = self.account.as_ref()?;
+        let color = palette(cx).text_muted;
+        let row = |label: Text, value: &str| {
+            div()
+                .flex()
+                .flex_col()
+                .child(
+                    div()
+                        .typeset(&typography::LABEL)
+                        .text_color(color)
+                        .child(t(label)),
+                )
+                .child(div().typeset(&typography::BODY).child(value.to_owned()))
+        };
+        let server = server.strip_prefix("https://").unwrap_or(server);
+        let rows = [
+            row(Text::SetupEmail, email),
+            row(Text::SetupServer, server.trim_end_matches('/')),
+        ];
+        Some(card(cx).children(rows))
     }
 
     /// The user comes from the offer and wants to turn it on.
@@ -174,9 +220,10 @@ impl Settings {
     /// Why the user cannot turn it on.
     fn obstacle(&self) -> Option<SharedString> {
         let text = match self.setup.availability {
-            Availability::Ready | Availability::Unsupported => return None,
+            Availability::Ready | Availability::Unsupported | Availability::NoReader => {
+                return None;
+            }
             Availability::NotEnrolled => Text::BiometricsNotEnrolled,
-            Availability::NoReader => Text::BiometricsNoReader,
             Availability::NotInstalled => Text::BiometricsNotInstalled,
             Availability::NoKeyring => Text::BiometricsNoKeyring,
         };
@@ -237,6 +284,21 @@ impl Settings {
     }
 }
 
+fn card(cx: &App) -> Div {
+    let it = palette(cx);
+    div()
+        .flex()
+        .flex_col()
+        .w_full()
+        .max_w(u(Px(WIDTH)))
+        .gap(u(space::X4))
+        .p(u(space::X4))
+        .rounded(u(radius::XL))
+        .border_1()
+        .border_color(it.border_divider)
+        .bg(it.surface_raised)
+}
+
 impl Render for Settings {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let it = palette(cx);
@@ -249,12 +311,7 @@ impl Render for Settings {
             // The button to turn it off says the rest.
             Shortcut::On { has_pin: false } | Shortcut::Paused => None,
         };
-        let section = div()
-            .flex()
-            .flex_col()
-            .w_full()
-            .max_w(u(Px(WIDTH)))
-            .gap(u(space::X4))
+        let section = card(cx)
             .child(
                 div()
                     .flex()
@@ -293,6 +350,7 @@ impl Render for Settings {
                     .typeset(&typography::HEADING)
                     .child(t(Text::AppSettings)),
             )
-            .child(section)
+            .children(self.account(cx))
+            .when(self.has_fingerprint(), |this| this.child(section))
     }
 }

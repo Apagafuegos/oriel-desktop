@@ -12,8 +12,8 @@ use oriel_ui::gpui::{
     AnyElement, Context, Entity, Focusable, Role, SharedString, Subscription, Window, div, px,
 };
 use oriel_ui::{
-    Button, ButtonKind, InputEvent, InputState, TextField, Typeset, mark, masked_input, notice,
-    palette, space, text_input, typography, u,
+    Button, ButtonKind, InputEvent, InputState, Moves, TextField, Typeset, mark, masked_input,
+    motion, notice, palette, space, text_input, typography, u,
 };
 
 use super::eye;
@@ -21,7 +21,10 @@ use crate::Services;
 use crate::texts::{Message, Text, error_text, m, seconds, t};
 
 /// From here on there is room for the side with the logo.
-const WIDE: f32 = 820.0;
+pub const WIDE: f32 = 820.0;
+/// How wide that side is, and the logo on it.
+pub const SIDE: f32 = 360.0;
+pub const MARK: f32 = 168.0;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Step {
@@ -49,6 +52,8 @@ pub struct Door {
     /// The system asks for the fingerprint. The password works meanwhile.
     is_asking: bool,
     error: Option<SharedString>,
+    /// How often something was wrong.
+    refusals: usize,
     /// When the next password is accepted.
     retry_at: Option<i64>,
     /// Goes up when the user leaves a step, so that an answer to it no longer counts.
@@ -91,6 +96,7 @@ impl Door {
             shortcut: Shortcut::Off,
             is_asking: false,
             error,
+            refusals: 0,
             retry_at: None,
             visit: 0,
             _enter: Vec::new(),
@@ -287,6 +293,7 @@ impl Door {
                     // Also when the password was faster.
                     Err(ServiceError::Cancelled) => return,
                     Err(ServiceError::AuthenticationFailed) => {
+                        this.refusals += 1;
                         this.forget_secrets(window, cx);
                         this.focus_first(window, cx);
                         t(Text::BiometricsWrongPin)
@@ -401,7 +408,10 @@ impl Door {
         self.error = Some(text);
         match error {
             ServiceError::TooManyAttempts { retry_at } => self.wait_until(retry_at, cx),
-            ServiceError::AuthenticationFailed => self.forget_secrets(window, cx),
+            ServiceError::AuthenticationFailed => {
+                self.refusals += 1;
+                self.forget_secrets(window, cx);
+            }
             _ => {}
         }
         // Otherwise the user can try again with the same text.
@@ -555,6 +565,13 @@ impl Render for Door {
                 .text_color(it.text_muted)
                 .child(t(Text::BiometricsAgain))
         });
+        let fields = div()
+            .id("fields")
+            .flex()
+            .flex_col()
+            .w_full()
+            .gap(u(space::X4))
+            .children(self.form(cx));
         let form = div()
             .id("door")
             .role(Role::Form)
@@ -583,7 +600,7 @@ impl Render for Door {
                         this.child(div().text_color(it.text_muted).truncate().child(email))
                     }),
             )
-            .children(self.form(cx))
+            .child(motion::shaken(fields, self.refusals))
             .children(paused)
             .children(error.map(|it| notice("error", it, cx)))
             .child(
@@ -605,10 +622,10 @@ impl Render for Door {
                         .flex_none()
                         .items_center()
                         .justify_center()
-                        .w(u(oriel_ui::Px(360.0)))
+                        .w(u(oriel_ui::Px(SIDE)))
                         .h_full()
                         .bg(it.rail_base)
-                        .child(mark(oriel_ui::Px(168.0), it.mark_side, it.mark_middle)),
+                        .child(mark(oriel_ui::Px(MARK), it.mark_side, it.mark_middle)),
                 )
             })
             .child(
@@ -623,7 +640,7 @@ impl Render for Door {
                     .p(u(space::X8))
                     // Centered as long as there is room for everything.
                     .child(div().flex_1())
-                    .child(form)
+                    .child(form.enters(("step", self.visit), space::X3))
                     .child(div().flex_1()),
             )
     }

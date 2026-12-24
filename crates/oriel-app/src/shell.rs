@@ -7,12 +7,14 @@ use oriel_services::{AccountState, Event, LockReason};
 use oriel_ui::gpui::prelude::*;
 use oriel_ui::gpui::{AnyElement, Context, Entity, SharedString, Window, div};
 use oriel_ui::keymap::{LockVault, bind_keys};
+use oriel_ui::motion::{self, Film};
 use oriel_ui::{Appearance, Typeset, palette, set_appearance, space, typography, u};
 
 use crate::Services;
 use crate::copying::Copying;
 use crate::texts::{Text, error_text, t};
 use crate::views::door::{Door, Start};
+use crate::views::window::{closing, opening};
 use crate::views::workspace::{SignInAgain, Workspace};
 
 const LOCK_AFTER: Duration = Duration::from_secs(15 * 60);
@@ -36,6 +38,8 @@ pub struct Shell {
     is_new: bool,
     /// When the user last did something here.
     active_at: Instant,
+    /// The window that opens into the vault, or closes over it.
+    film: Option<Film>,
 }
 
 impl Shell {
@@ -56,6 +60,7 @@ impl Shell {
                     is_new: false,
                     screen: Screen::Broken(problem),
                     active_at: Instant::now(),
+                    film: None,
                 };
             }
         };
@@ -78,6 +83,7 @@ impl Shell {
             screen: Screen::Empty,
             is_new: true,
             active_at: Instant::now(),
+            film: None,
         };
         this.watch(cx);
         this.show(None, window, cx);
@@ -213,6 +219,7 @@ impl Shell {
                         })
                         .detach();
                         this.screen = Screen::Vault(vault);
+                        this.film = Some(Film::new(motion::OPEN));
                         return cx.notify();
                     }
                     Ok(AccountState::Locked {
@@ -232,6 +239,8 @@ impl Shell {
                         return cx.notify();
                     }
                 };
+                // Only after the vault was there.
+                this.film = this.film.take().map(|_| Film::new(motion::CLOSE));
                 let door = cx.new(|cx| Door::new(services, start, why, window, cx));
                 this.screen = Screen::Door(door);
                 cx.notify();
@@ -242,8 +251,9 @@ impl Shell {
 }
 
 impl Render for Shell {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let it = palette(cx);
+        let at = self.film.as_mut().map_or(1.0, |it| it.next(window, cx));
         let screen: AnyElement = match &self.screen {
             Screen::Empty => div().into_any_element(),
             Screen::Broken(problem) => div()
@@ -254,8 +264,13 @@ impl Render for Shell {
                 .p(u(space::X8))
                 .child(problem.clone())
                 .into_any_element(),
-            Screen::Door(door) => door.clone().into_any_element(),
-            Screen::Vault(vault) => vault.clone().into_any_element(),
+            Screen::Door(door) => div()
+                .relative()
+                .size_full()
+                .child(door.clone())
+                .when(at < 1.0, |this| this.child(closing(at, window, cx)))
+                .into_any_element(),
+            Screen::Vault(vault) => opening(vault.clone(), at, window, cx),
         };
         div()
             .id("shell")

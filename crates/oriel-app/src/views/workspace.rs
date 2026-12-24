@@ -4,23 +4,24 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use oriel_services::requests::{DeclineBiometrics, GetBiometrics, GetIndex, TurnOnBiometrics};
-use oriel_services::{Availability, BiometricSetup, Index, ItemSummary, Search, ServiceError};
+use oriel_services::{BiometricSetup, Index, ItemSummary, Search, ServiceError};
 use oriel_ui::gpui::prelude::*;
 use oriel_ui::gpui::{
-    AnyElement, Context, Entity, EventEmitter, FocusHandle, Role, ScrollStrategy, SharedString,
-    Task, UniformListScrollHandle, Window, div, px, uniform_list,
+    AnyElement, Context, Entity, EventEmitter, FocusHandle, Role, ScrollHandle, ScrollStrategy,
+    SharedString, Task, UniformListScrollHandle, Window, div, px, uniform_list,
 };
 use oriel_ui::{
-    Button, ButtonKind, InputEvent, InputState, Px, Scrollbar, TextField, Typeset, icon, mark,
-    notice, palette, radius, space, text_input, typography, u,
+    Button, ButtonKind, IconButton, InputEvent, InputState, Moves, Px, Scrollbar, TextField,
+    Typeset, icon, mark, notice, palette, radius, space, text_input, typography, u,
 };
 
 use super::detail::{Detail, DetailEvent};
-use super::nav::{NARROW_RAIL, Nav, Place, RAIL, icon_of};
+use super::look::{copy_label, main_field, short_labels, signs, tile_of};
+use super::nav::{NARROW_RAIL, Nav, Place, RAIL};
 use super::settings::{Changed, Settings};
 use crate::Services;
-use crate::copying::{Copying, Told};
-use crate::texts::{Message, Text, count, error_text, m, t};
+use crate::copying::{Copying, LookAt, Told};
+use crate::texts::{Message, Text, count, error_text, field_label, m, t};
 use oriel_ui::keymap::{
     CopyCode, CopyPassword, CopyUsername, FocusSearch, GoBack, LockVault, OpenItem, SelectNext,
     SelectPrevious,
@@ -30,7 +31,8 @@ use oriel_ui::keymap::{
 const WIDE: f32 = 1000.0;
 /// Below this, either the list or an item is there.
 const TWO_PANES: f32 = 720.0;
-const LIST: f32 = 320.0;
+const LIST: f32 = 344.0;
+const ROW: f32 = 60.0;
 /// Below this, the labels of an item are above their values.
 const DETAIL_WIDE: f32 = 480.0;
 const TOLD_FOR: Duration = Duration::from_secs(4);
@@ -57,9 +59,14 @@ pub struct Workspace {
     focus: FocusHandle,
     list_focus: FocusHandle,
     scroll: UniformListScrollHandle,
+    /// Of the rail.
+    places: ScrollHandle,
     is_online: bool,
     needs_sign_in: bool,
     told: Option<(SharedString, Task<()>)>,
+    /// How many messages there have been, and how often the list has started anew.
+    messages: usize,
+    lists: usize,
     /// `None` until the services have answered.
     setup: Option<BiometricSetup>,
     settings: Option<Entity<Settings>>,
@@ -95,6 +102,15 @@ impl Workspace {
             this.tell(text.clone(), cx)
         })
         .detach();
+        cx.subscribe_in(&copying, window, |this, _, LookAt(id), window, cx| {
+            if this.selected.as_ref() != Some(id) {
+                this.select(Some(id.clone()), window, cx);
+            }
+            this.is_item_open = true;
+            cx.notify();
+        })
+        .detach();
+        cx.observe(&copying, |_, _, cx| cx.notify()).detach();
         // What had the focus may be gone, such as a password field. Without a focus here, no
         // shortcut would work.
         cx.on_focus_lost(window, |this, window, cx| this.rest(window, cx))
@@ -116,9 +132,12 @@ impl Workspace {
             focus: cx.focus_handle(),
             list_focus: cx.focus_handle(),
             scroll: UniformListScrollHandle::new(),
+            places: ScrollHandle::new(),
             is_online: true,
             needs_sign_in,
             told: None,
+            messages: 0,
+            lists: 0,
             setup: None,
             settings: None,
         };
@@ -141,6 +160,7 @@ impl Workspace {
             });
         });
         self.told = Some((text, hide));
+        self.messages += 1;
         cx.notify();
     }
 
@@ -262,8 +282,12 @@ impl Workspace {
                             this.place = Place::All;
                         }
                         this.fill(window, cx);
-                        if let Some(detail) = &this.detail {
-                            detail.update(cx, |it, cx| it.load(cx));
+                        let selected = this.selected.as_deref();
+                        if let (Some(detail), Some(item)) =
+                            (&this.detail, selected.and_then(|it| this.item(it)))
+                        {
+                            let (item, index) = (item.clone(), this.index.clone());
+                            detail.update(cx, |it, cx| it.renew(item, index, cx));
                         }
                     }
                     // The shell is about to show the door.
@@ -299,13 +323,19 @@ impl Workspace {
         cx.notify();
     }
 
+    fn item(&self, id: &str) -> Option<&ItemSummary> {
+        self.index.items.iter().find(|it| it.id == id)
+    }
+
     fn select(&mut self, item_id: Option<String>, window: &mut Window, cx: &mut Context<Self>) {
         if self.selected == item_id && self.detail.is_some() == item_id.is_some() {
             return;
         }
-        self.detail = item_id.clone().map(|id| {
+        let item = item_id.as_deref().and_then(|it| self.item(it)).cloned();
+        self.detail = item.map(|item| {
             let (services, copying) = (self.services.clone(), self.copying.clone());
-            let detail = cx.new(|cx| Detail::new(services, copying, id, window, cx));
+            let index = self.index.clone();
+            let detail = cx.new(|cx| Detail::new(services, copying, item, index, window, cx));
             cx.subscribe_in(&detail, window, |this, _, event, window, cx| match event {
                 DetailEvent::Back => this.go_back(window, cx),
                 DetailEvent::Show => {
@@ -353,6 +383,7 @@ impl Workspace {
             self.load_setup(cx);
         }
         self.place = place;
+        self.lists += 1;
         self.selected = None;
         self.query.update(cx, |it, cx| it.set_value("", window, cx));
         self.fill(window, cx);
@@ -412,8 +443,18 @@ impl Workspace {
         let is_selected = self.selected.as_ref() == Some(&item.id);
         let id = item.id.clone();
         let subtitle = item.subtitle.clone().filter(|it| !it.is_empty());
+        let is_copyable = main_field(&item.kind).is_some();
+        let labels = short_labels(item, &self.index, cx).map(|it| {
+            it.max_w(u(Px(112.0)))
+                // The button takes their place.
+                .when(is_copyable, |this| {
+                    this.group_hover("row", Styled::invisible)
+                })
+        });
         let row = div()
             .id(at)
+            .group("row")
+            .relative()
             .role(Role::ListBoxOption)
             .aria_label(item.name.clone())
             .aria_selected(is_selected)
@@ -423,7 +464,7 @@ impl Workspace {
             .items_center()
             .gap(u(space::X3))
             .w_full()
-            .h(u(Px(56.0)))
+            .h(u(Px(ROW)))
             .px(u(space::X3))
             .rounded(u(radius::LG))
             .border_2()
@@ -434,18 +475,25 @@ impl Workspace {
             .when(!is_selected, |this| {
                 this.hover(move |this| this.bg(it.surface_subtle))
             })
-            .child(icon(icon_of(&item.kind), it.text_muted))
+            .child(
+                // Its own ground would be the one of the row.
+                tile_of(item, Px(38.0), cx),
+            )
             .child(
                 div()
                     .flex()
                     .flex_col()
                     .flex_1()
                     .min_w_0()
+                    .gap(u(Px(2.0)))
                     .child(
                         div()
+                            .flex()
+                            .items_center()
+                            .gap(u(space::X1))
                             .typeset(&typography::BODY_STRONG)
-                            .truncate()
-                            .child(item.name.clone()),
+                            .child(div().min_w_0().truncate().child(item.name.clone()))
+                            .children(signs(item, cx)),
                     )
                     .children(subtitle.map(|text| {
                         div()
@@ -455,6 +503,8 @@ impl Workspace {
                             .child(text)
                     })),
             )
+            .children(labels)
+            .children(self.row_copy(at, item, cx))
             .on_click(cx.listener(move |this, _, window, cx| {
                 this.is_item_open = true;
                 this.select(Some(id.clone()), window, cx);
@@ -462,6 +512,38 @@ impl Workspace {
                 cx.notify();
             }));
         Some(row.into_any_element())
+    }
+
+    /// Copies what the item is mostly for. Appears under the pointer.
+    fn row_copy(&self, at: usize, item: &ItemSummary, cx: &Context<Self>) -> Option<AnyElement> {
+        let field = main_field(&item.kind)?;
+        let is_done = self.copying.read(cx).is_done(&item.id, field);
+        let image = if is_done {
+            "action.copied"
+        } else {
+            "action.copy"
+        };
+        let label = copy_label(field);
+        let id = item.id.clone();
+        let button = IconButton::new(("row-copy", at), image, label).on_click(cx.listener(
+            move |this, _, _, cx| {
+                cx.stop_propagation();
+                this.copying.update(cx, |it, cx| {
+                    it.copy(&id, field, field_label(field), field != "public_key", cx);
+                });
+            },
+        ));
+        let place = div()
+            .absolute()
+            .right(u(space::X2))
+            .top_0()
+            .bottom_0()
+            .flex()
+            .items_center()
+            .when(!is_done, |this| {
+                this.invisible().group_hover("row", Styled::visible)
+            });
+        Some(place.child(button).into_any_element())
     }
 
     fn list(&self, cx: &mut Context<Self>) -> AnyElement {
@@ -504,7 +586,12 @@ impl Workspace {
                     this.child(div().p(u(space::X3)).text_color(it.text_muted).child(text))
                 }
                 None => this
-                    .child(rows)
+                    .child(
+                        div()
+                            .size_full()
+                            .child(rows)
+                            .enters(("rows", self.lists), space::X2),
+                    )
                     .child(Scrollbar::vertical(&self.scroll).viewport_from_layout()),
             })
             .into_any_element()
@@ -526,7 +613,8 @@ impl Workspace {
             .bg(it.primary_bg)
             .text_color(it.primary_fg)
             .typeset(&typography::LABEL)
-            .child(text.clone());
+            .child(text.clone())
+            .enters(("told", self.messages), space::X5);
         let place = div()
             .absolute()
             .bottom(u(space::X5))
@@ -590,8 +678,8 @@ impl Render for Workspace {
             self.index.clone(),
             self.place.clone(),
             is_narrow,
-            self.setup
-                .is_some_and(|it| it.availability != Availability::Unsupported),
+            self.setup.is_some(),
+            self.places.clone(),
             move |place, window, cx| {
                 let _ = this.update(cx, |this, cx| this.go(place, window, cx));
             },

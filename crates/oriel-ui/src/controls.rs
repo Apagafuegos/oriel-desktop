@@ -68,6 +68,7 @@ pub enum ButtonKind {
 pub struct Button {
     id: ElementId,
     label: SharedString,
+    icon: Option<&'static str>,
     kind: ButtonKind,
     is_wide: bool,
     is_disabled: bool,
@@ -79,11 +80,18 @@ impl Button {
         Self {
             id: id.into(),
             label: label.into(),
+            icon: None,
             kind,
             is_wide: false,
             is_disabled: false,
             on_click: None,
         }
+    }
+    /// Before the label.
+    #[must_use]
+    pub fn icon(mut self, name: &'static str) -> Self {
+        self.icon = Some(name);
+        self
     }
     /// As wide as what it is in.
     #[must_use]
@@ -147,6 +155,15 @@ impl RenderOnce for Button {
                     .focus_visible(move |this| this.shadow(focus_ring(it.focus, it.surface_base)))
                     .when_some(self.on_click, |this, run| this.on_click(run))
             })
+            .gap(u(space::X2))
+            .children(self.icon.map(|name| {
+                let color = match kind {
+                    ButtonKind::Primary => it.primary_fg,
+                    ButtonKind::Secondary => it.text_default,
+                    ButtonKind::Quiet => it.text_brand,
+                };
+                icon(name, color).size(u(Px(18.0)))
+            }))
             .child(self.label)
     }
 }
@@ -157,6 +174,7 @@ pub struct IconButton {
     id: ElementId,
     icon: &'static str,
     label: SharedString,
+    tip: Option<SharedString>,
     keys: Option<SharedString>,
     style: StyleRefinement,
     on_click: Option<OnClick>,
@@ -172,10 +190,17 @@ impl IconButton {
             id: id.into(),
             icon,
             label: label.into(),
+            tip: None,
             keys: None,
             style: StyleRefinement::default(),
             on_click: None,
         }
+    }
+    /// What the tooltip says, where the label would say more than people see already.
+    #[must_use]
+    pub fn tip(mut self, tip: impl Into<SharedString>) -> Self {
+        self.tip = Some(tip.into());
+        self
     }
     /// The shortcut that does the same, such as `Ctrl+L`.
     #[must_use]
@@ -199,10 +224,18 @@ impl Styled for IconButton {
 impl RenderOnce for IconButton {
     fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
         let it = palette(cx);
+        let tip = self.tip.unwrap_or_else(|| self.label.clone());
         let tip: SharedString = match &self.keys {
-            Some(keys) => format!("{} ({keys})", self.label).into(),
-            None => self.label.clone(),
+            Some(keys) => format!("{tip} ({keys})").into(),
+            None => tip,
         };
+        // Has a new name when the icon changes, so that a tooltip never says what a click has just
+        // done.
+        let hover = div()
+            .id(self.icon)
+            .absolute()
+            .inset_0()
+            .tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx));
         let mut this = div()
             .id(self.id)
             .role(Role::Button)
@@ -219,9 +252,10 @@ impl RenderOnce for IconButton {
             .hover(move |this| this.bg(it.surface_subtle))
             .active(move |this| this.bg(it.surface_selected))
             .focus_visible(move |this| this.shadow(focus_ring(it.focus, it.surface_base)))
-            .tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx))
+            .relative()
             .when_some(self.on_click, |this, run| this.on_click(run))
-            .child(icon(self.icon, it.text_muted));
+            .child(icon(self.icon, it.text_muted))
+            .child(hover);
         this.style().refine(&self.style);
         this
     }

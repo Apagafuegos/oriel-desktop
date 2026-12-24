@@ -12,6 +12,8 @@ use crate::Services;
 use crate::texts::{Message, copied, error_text, m, seconds};
 
 const CLEAR_AFTER: Duration = Duration::from_secs(30);
+/// How long a button says that it has copied.
+const DONE_FOR: Duration = Duration::from_millis(1600);
 
 /// Something to tell the user for a moment.
 #[derive(Clone)]
@@ -22,12 +24,15 @@ pub struct Copying {
     clipboard: Arc<Clipboard>,
     /// Clears the clipboard later. Copying again starts anew.
     clearing: Option<Task<()>>,
+    /// The item and the field that were just copied.
+    done: Option<(String, String, Task<()>)>,
 }
 impl EventEmitter<Told> for Copying {}
 
-/// The item wants the master password again before it gives away a secret.
-pub struct ConfirmAgain;
-impl EventEmitter<ConfirmAgain> for Copying {}
+/// The user has to look at the item with this id: it wants the master password before it gives away
+/// a secret, or it does not have what was asked for.
+pub struct LookAt(pub String);
+impl EventEmitter<LookAt> for Copying {}
 
 impl Copying {
     pub fn new(services: Services, cx: &mut Context<Self>) -> Self {
@@ -36,7 +41,27 @@ impl Copying {
             services,
             clipboard: Arc::default(),
             clearing: None,
+            done: None,
         }
+    }
+
+    /// Whether this was copied a moment ago.
+    pub fn is_done(&self, item_id: &str, field: &str) -> bool {
+        self.done
+            .as_ref()
+            .is_some_and(|it| it.0 == item_id && it.1 == field)
+    }
+
+    fn show_done(&mut self, item_id: String, field: String, cx: &mut Context<Self>) {
+        let hide = cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(DONE_FOR).await;
+            let _ = this.update(cx, |this, cx| {
+                this.done = None;
+                cx.notify();
+            });
+        });
+        self.done = Some((item_id, field, hide));
+        cx.notify();
     }
 
     pub fn copy(
@@ -52,16 +77,23 @@ impl Copying {
             field: field.to_owned(),
         });
         let clipboard = self.clipboard.clone();
+        let (item_id, field) = (item_id.to_owned(), field.to_owned());
         cx.spawn(async move |this, cx| {
             let value = value.await;
-            if matches!(value, Err(ServiceError::ConfirmationNeeded)) {
-                let _ = this.update(cx, |_, cx| cx.emit(ConfirmAgain));
+            if matches!(
+                value,
+                Err(ServiceError::ConfirmationNeeded | ServiceError::NotFound)
+            ) {
+                let _ = this.update(cx, |_, cx| cx.emit(LookAt(item_id)));
                 return;
             }
+            let mut is_done = false;
             let text = match value {
                 Ok(text) => {
                     let copy = move || clipboard.copy(&text, is_secret);
-                    match cx.background_spawn(async move { copy() }).await {
+                    let answer = cx.background_spawn(async move { copy() }).await;
+                    is_done = answer.is_ok();
+                    match answer {
                         Ok(()) if is_secret => {
                             let clears = seconds(Message::ClipboardClearsIn, CLEAR_AFTER.as_secs());
                             format!("{}. {clears}", copied(&label)).into()
@@ -84,6 +116,9 @@ impl Copying {
                         clear.await;
                     })
                 });
+                if is_done {
+                    this.show_done(item_id, field, cx);
+                }
                 cx.emit(Told(text));
             });
         })
