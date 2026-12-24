@@ -1,0 +1,61 @@
+# https://embarkstudios.github.io/cargo-deny/
+
+[graph]
+targets = [
+    "aarch64-unknown-linux-gnu",
+    "x86_64-unknown-linux-gnu",
+    "aarch64-apple-darwin",
+    "x86_64-apple-darwin",
+    "x86_64-pc-windows-msvc",
+]
+
+[advisories]
+version = 2
+# The same two as in oriel-core. Both come only through opaque-ke, which cannot use the fixed
+# versions yet. Remove them when oriel-core does.
+ignore = [
+    { id = "RUSTSEC-2026-0387", reason = "our login only uses the hashing of elliptic-curve, so no crypto-bigint code is linked in" },
+    { id = "RUSTSEC-2026-0620", reason = "that backend is compiled only by a nightly toolchain, and rust-toolchain.toml pins stable" },
+]
+
+[licenses]
+version = 2
+allow = [
+    "MIT",
+    "Apache-2.0",
+    "0BSD",
+    "BSD-2-Clause",
+    "BSD-3-Clause",
+    "BSL-1.0",
+    "BlueOak-1.0.0",
+    "CC0-1.0",
+    "ISC",
+    "Unicode-3.0",
+    "Zlib",
+    # Of SQLite and LibTomCrypt in `sqlcipher-src`.
+    "blessing",
+    "WTFPL",
+    # Applies to the files of these crates, not to ours.
+    "MPL-2.0",
+]
+confidence-threshold = 0.8
+
+[licenses.private]
+ignore = true
+
+[bans]
+multiple-versions = "allow"
+wildcards = "deny"
+deny = [
+    # GPUI changes a lot before 1.0. `oriel-ui` is the only place that has to follow.
+    { crate = "gpui", wrappers = GPUI },
+]
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"
+allow-registry = ["https://github.com/rust-lang/crates.io-index"]
+allow-git = [
+    "https://github.com/Apagafuegos/oriel-core",
+    "https://github.com/Apagafuegos/oriel-design",
+]
