@@ -1,6 +1,8 @@
 [workspace]
 resolver = "3"
 members = ["crates/*"]
+# CI puts the server for the tests here.
+exclude = ["server"]
 
 [workspace.package]
 version = "0.1.0"
