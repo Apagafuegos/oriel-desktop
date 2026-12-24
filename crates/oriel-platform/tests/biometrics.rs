@@ -24,6 +24,8 @@ enum User {
     Waits,
     /// Nobody can show the question.
     Absent,
+    /// Is not at the screen, so the answer is no without a question.
+    Remote,
     /// An administrator allows everything without asking.
     NeverAsked,
 }
@@ -89,11 +91,14 @@ impl Polkit {
         if user == User::NeverAsked {
             return Ok((true, false, nothing));
         }
+        if user == User::Remote {
+            return Ok((false, false, nothing));
+        }
         if flags == 0 {
             return Ok((false, true, nothing));
         }
         Ok(match user {
-            User::Recognized | User::NeverAsked => (true, false, nothing),
+            User::Recognized | User::NeverAsked | User::Remote => (true, false, nothing),
             User::Unknown => (false, false, nothing),
             User::Absent => (false, true, nothing),
             User::Cancels => {
@@ -210,6 +215,7 @@ async fn inside() {
         (User::Cancels, BiometricError::Cancelled),
         (User::Absent, BiometricError::Unavailable),
         (User::NeverAsked, BiometricError::Unavailable),
+        (User::Remote, BiometricError::Unavailable),
     ] {
         set(&|it| it.user = user);
         assert_eq!(it.release("one").await, Err(error));

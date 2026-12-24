@@ -16,6 +16,14 @@ On Debian or Ubuntu, building needs `libfontconfig-dev libxkbcommon-dev libxkbco
 | `ORIEL_LANG` | Uses this language, such as `de` |
 | `ORIEL_APPEARANCE` | `light`, `dark` or `contrast` instead of what the system says |
 
+## Fingerprint on Linux
+
+Unlocking with a fingerprint needs a reader with an enrolled finger (`fprintd`), a keyring such as GNOME Keyring or KDE Wallet, and the question that Oriel lets polkit ask. When running from source, install the question first:
+
+```bash
+sudo install -m644 packaging/linux/com.oriel.desktop.policy /usr/share/polkit-1/actions/
+```
+
 ## Shortcuts
 
 | Keys (⌘ on macOS) | What they do |
@@ -33,7 +41,7 @@ On Debian or Ubuntu, building needs `libfontconfig-dev libxkbcommon-dev libxkbco
 | `oriel-app` | The window and its views |
 | `oriel-ui` | The look, the controls and the shortcuts. The only crate that depends on GPUI |
 | `oriel-services` | Account, vault, search and synchronization, on threads of their own |
-| `oriel-platform` | What differs between the systems: clipboard, crash dumps, folders |
+| `oriel-platform` | What differs between the systems: clipboard, crash dumps, folders, fingerprint |
 
 Cryptography and the encrypted store come from [oriel-core](https://github.com/Apagafuegos/oriel-core), the look from [oriel-design](https://github.com/Apagafuegos/oriel-design).
 
@@ -50,7 +58,7 @@ export ORIEL_SERVER_BIN=../oriel-server/target/debug/oriel-server
 cargo test --workspace
 ```
 
-Without `ORIEL_SERVER_BIN`, the tests that need a server do nothing.
+Without `ORIEL_SERVER_BIN`, the tests that need a server do nothing. On Linux, the test of the fingerprint needs `dbus-run-session` and `gnome-keyring-daemon`; it uses a bus and a keyring of its own.
 
 A server with a filled vault to look at, which prints how to sign in:
 

@@ -1,5 +1,19 @@
+use oriel_ui::IconButton;
+
+use crate::texts::{Message, m};
+
 mod detail;
 pub mod door;
 pub mod nav;
 mod settings;
 pub mod workspace;
+
+/// The button that shows what is in a password field, or hides it again.
+fn eye(id: &'static str, is_shown: bool) -> IconButton {
+    let (image, label) = if is_shown {
+        ("action.conceal", Message::ActionConceal)
+    } else {
+        ("action.reveal", Message::ActionReveal)
+    };
+    IconButton::new(id, image, m(label))
+}

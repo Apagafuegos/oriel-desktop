@@ -12,10 +12,11 @@ use oriel_ui::gpui::{
     AnyElement, Context, Entity, Focusable, Role, SharedString, Subscription, Window, div, px,
 };
 use oriel_ui::{
-    Button, ButtonKind, IconButton, InputEvent, InputState, TextField, Typeset, mark, masked_input,
-    notice, palette, space, text_input, typography, u,
+    Button, ButtonKind, InputEvent, InputState, TextField, Typeset, mark, masked_input, notice,
+    palette, space, text_input, typography, u,
 };
 
+use super::eye;
 use crate::Services;
 use crate::texts::{Message, Text, error_text, m, seconds, t};
 
@@ -412,25 +413,21 @@ impl Door {
     }
 
     fn password_field(&self, cx: &Context<Self>) -> impl IntoElement + use<> {
-        let is_shown = self.is_password_shown;
-        let (icon, label) = if is_shown {
-            ("action.conceal", Message::ActionConceal)
-        } else {
-            ("action.reveal", Message::ActionReveal)
-        };
         TextField::new(&self.password, m(Message::UnlockMasterPassword))
             .disabled(self.is_busy)
-            .trailing(
-                IconButton::new("show-password", icon, m(label)).on_click(cx.listener(
-                    move |this, _, window, cx| {
-                        this.is_password_shown = !is_shown;
-                        for field in [&this.password, &this.repeated] {
-                            field.update(cx, |it, cx| it.set_masked(is_shown, window, cx));
-                        }
-                        cx.notify();
-                    },
-                )),
-            )
+            .trailing(self.eye(cx))
+    }
+
+    fn eye(&self, cx: &Context<Self>) -> impl IntoElement + use<> {
+        let is_shown = self.is_password_shown;
+        eye("show-password", is_shown).on_click(cx.listener(move |this, _, window, cx| {
+            this.is_password_shown = !is_shown;
+            let pin = (this.step == Step::Pin).then_some(&this.code);
+            for field in [&this.password, &this.repeated].into_iter().chain(pin) {
+                field.update(cx, |it, cx| it.set_masked(is_shown, window, cx));
+            }
+            cx.notify();
+        }))
     }
 
     fn form(&self, cx: &Context<Self>) -> Vec<AnyElement> {
@@ -451,6 +448,7 @@ impl Door {
             Step::Pin => vec![
                 TextField::new(&self.code, t(Text::BiometricsPin))
                     .disabled(self.is_asking)
+                    .trailing(self.eye(cx))
                     .into_any_element(),
             ],
             Step::SignIn => account().into(),

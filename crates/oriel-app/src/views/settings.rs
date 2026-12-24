@@ -11,6 +11,7 @@ use oriel_ui::{
     palette, space, typography, u,
 };
 
+use super::eye;
 use crate::Services;
 use crate::texts::{Message, Text, count, error_text, m, t};
 
@@ -25,6 +26,8 @@ pub struct Settings {
     setup: BiometricSetup,
     pin: Entity<InputState>,
     password: Entity<InputState>,
+    /// What is in the two fields.
+    is_shown: bool,
     is_busy: bool,
     error: Option<SharedString>,
     _enter: Vec<Subscription>,
@@ -42,12 +45,18 @@ impl Settings {
             setup,
             pin: masked_input(window, cx),
             password: masked_input(window, cx),
+            is_shown: false,
             is_busy: false,
             error: None,
             _enter: Vec::new(),
         };
         this.listen(window, cx);
         this
+    }
+
+    /// The user comes from the offer and wants to turn it on.
+    pub fn start(&self, window: &mut Window, cx: &mut Context<Self>) {
+        self.pin.update(cx, |it, cx| it.focus(window, cx));
     }
 
     pub fn set_setup(&mut self, setup: BiometricSetup, cx: &mut Context<Self>) {
@@ -81,6 +90,11 @@ impl Settings {
         if self.setup.needs_password && password.is_none() {
             return self.password.update(cx, |it, cx| it.focus(window, cx));
         }
+        if pin.as_ref().is_some_and(|it| it.chars().count() < MIN_PIN) {
+            self.error = Some(count(Text::BiometricsPinShort, MIN_PIN));
+            cx.notify();
+            return self.pin.update(cx, |it, cx| it.focus(window, cx));
+        }
         let answer = self.services.call(TurnOnBiometrics { password, pin });
         self.is_busy = true;
         self.error = None;
@@ -92,7 +106,14 @@ impl Settings {
                 this.error = match answer {
                     Ok(()) => {
                         this.pin = masked_input(window, cx);
+                        this.forget_password(window, cx);
+                        this.is_shown = false;
                         None
+                    }
+                    Err(error @ ServiceError::AuthenticationFailed) => {
+                        this.forget_password(window, cx);
+                        this.password.update(cx, |it, cx| it.focus(window, cx));
+                        Some(error_text(error))
                     }
                     Err(ServiceError::Cancelled) => None,
                     // Too much time has passed since the password.
@@ -100,18 +121,41 @@ impl Settings {
                         this.setup.needs_password = true;
                         None
                     }
-                    Err(ServiceError::WeakPassword) => {
-                        Some(count(Text::BiometricsPinShort, MIN_PIN))
-                    }
                     Err(error) => Some(error_text(error)),
                 };
-                this.password = masked_input(window, cx);
-                this.listen(window, cx);
                 cx.emit(Changed);
                 cx.notify();
             });
         })
         .detach();
+    }
+
+    fn forget_password(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.password = masked_input(window, cx);
+        self.password
+            .update(cx, |it, cx| it.set_masked(!self.is_shown, window, cx));
+        self.listen(window, cx);
+    }
+
+    fn field(
+        &self,
+        id: &'static str,
+        state: &Entity<InputState>,
+        label: SharedString,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let is_shown = self.is_shown;
+        let show = eye(id, is_shown).on_click(cx.listener(move |this, _, window, cx| {
+            this.is_shown = !is_shown;
+            for field in [&this.pin, &this.password] {
+                field.update(cx, |it, cx| it.set_masked(is_shown, window, cx));
+            }
+            cx.notify();
+        }));
+        TextField::new(state, label)
+            .disabled(self.is_busy)
+            .trailing(show)
+            .into_any_element()
     }
 
     fn turn_off(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -164,19 +208,14 @@ impl Settings {
         }
         let mut body = Vec::new();
         if self.setup.is_weak {
-            body.push(small(t(Text::BiometricsWeak)));
-            body.push(
-                TextField::new(&self.pin, t(Text::BiometricsPinField))
-                    .disabled(self.is_busy)
-                    .into_any_element(),
-            );
+            // Everybody should read this one.
+            body.push(div().child(t(Text::BiometricsWeak)).into_any_element());
+            let label = count(Text::BiometricsPinField, MIN_PIN);
+            body.push(self.field("show-pin", &self.pin, label, cx));
         }
         if self.setup.needs_password {
-            body.push(
-                TextField::new(&self.password, m(Message::UnlockMasterPassword))
-                    .disabled(self.is_busy)
-                    .into_any_element(),
-            );
+            let label = m(Message::UnlockMasterPassword);
+            body.push(self.field("show-password", &self.password, label, cx));
         }
         body.extend(
             self.error
@@ -201,10 +240,14 @@ impl Settings {
 impl Render for Settings {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let it = palette(cx);
-        let state = if self.setup.shortcut == Shortcut::Off {
-            t(Text::BiometricsOff)
-        } else {
-            t(Text::BiometricsOn)
+        let state = match self.setup.shortcut {
+            Shortcut::Off => Some(t(Text::BiometricsOff)),
+            Shortcut::On { has_pin: true } => Some(t(Text::BiometricsOnPin)),
+            Shortcut::On { has_pin: false } if self.setup.is_weak => {
+                Some(t(Text::BiometricsOnNoPin))
+            }
+            // The button to turn it off says the rest.
+            Shortcut::On { has_pin: false } | Shortcut::Paused => None,
         };
         let section = div()
             .flex()
@@ -227,12 +270,12 @@ impl Render for Settings {
                             .min_w_0()
                             .child(t(Text::BiometricsAction)),
                     )
-                    .child(
+                    .children(state.map(|state| {
                         div()
                             .typeset(&typography::LABEL)
                             .text_color(it.text_muted)
-                            .child(state),
-                    ),
+                            .child(state)
+                    })),
             )
             .children(self.body(cx));
         div()

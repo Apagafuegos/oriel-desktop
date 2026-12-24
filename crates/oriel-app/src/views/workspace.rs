@@ -164,7 +164,11 @@ impl Workspace {
     pub fn accept_offer(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(setup) = &mut self.setup else { return };
         if setup.is_weak {
-            return self.go(Place::Settings, window, cx);
+            self.go(Place::Settings, window, cx);
+            if let Some(settings) = &self.settings {
+                settings.update(cx, |it, cx| it.start(window, cx));
+            }
+            return;
         }
         setup.is_offered = false;
         cx.notify();

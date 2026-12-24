@@ -78,8 +78,9 @@ async fn is_asked(system: &Connection) -> zbus::Result<bool> {
     if !actions.iter().any(|it| it.0 == ACTION) {
         return Ok(false);
     }
-    let (is_allowed, _, _) = check(system, 0, "").await?;
-    Ok(!is_allowed)
+    // It also says no without asking, as to somebody who is not at the screen.
+    let (is_allowed, would_ask, _) = check(system, 0, "").await?;
+    Ok(!is_allowed && would_ask)
 }
 
 enum Fingers {

@@ -15,6 +15,7 @@ use oriel_ui::{
     conceal_later, concealed, icon, masked_input, notice, palette, space, typography, u,
 };
 
+use super::eye;
 use super::nav::icon_of;
 use crate::Services;
 use crate::copying::{ConfirmAgain, Copying};
@@ -372,19 +373,13 @@ impl Detail {
     /// The master password, for an item that asks for it.
     fn confirm_form(&self, cx: &mut Context<Self>) -> AnyElement {
         let is_shown = self.is_password_shown;
-        let (image, label) = if is_shown {
-            ("action.conceal", Message::ActionConceal)
-        } else {
-            ("action.reveal", Message::ActionReveal)
-        };
-        let show = IconButton::new("show-password", image, m(label)).on_click(cx.listener(
-            move |this, _, window, cx| {
+        let show =
+            eye("show-password", is_shown).on_click(cx.listener(move |this, _, window, cx| {
                 this.is_password_shown = !is_shown;
                 let field = &this.password;
                 field.update(cx, |it, cx| it.set_masked(is_shown, window, cx));
                 cx.notify();
-            },
-        ));
+            }));
         div()
             .flex()
             .flex_col()
