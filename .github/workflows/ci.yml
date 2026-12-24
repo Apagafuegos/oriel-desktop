@@ -74,7 +74,10 @@ jobs:
           components: clippy
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       - run: cargo clippy --workspace --all-targets --locked -- -D warnings
-      - run: cargo test --workspace --locked --exclude oriel-services
+      # What needs the server is tested on Linux.
+      - run: >-
+          cargo test --workspace --locked --exclude oriel-services --
+          --skip shell::tests::from_a_new_account_to_a_locked_vault
       - run: cargo test -p oriel-services --locked --lib --test bridge --test search
 
   deny:
