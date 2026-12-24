@@ -90,18 +90,7 @@ impl Shell {
                 let passed = clock.elapsed().unwrap_or(Duration::MAX);
                 clock = SystemTime::now();
                 let is_sync_due = synced.elapsed() >= SYNC_EVERY;
-                let updated = this.update(cx, |this, cx| {
-                    if !matches!(this.screen, Screen::Vault(_)) {
-                        return;
-                    }
-                    if passed > TICK * 6 {
-                        this.lock(LockReason::System, cx);
-                    } else if this.active_at.elapsed() >= LOCK_AFTER {
-                        this.lock(LockReason::Idle, cx);
-                    } else if is_sync_due {
-                        this.sync(cx);
-                    }
-                });
+                let updated = this.update(cx, |this, cx| this.check(passed, is_sync_due, cx));
                 if updated.is_err() {
                     return;
                 }
@@ -111,6 +100,29 @@ impl Shell {
             }
         })
         .detach();
+    }
+
+    /// `passed` is the time since the last check, which is much longer than usual if the computer
+    /// has slept.
+    fn check(&mut self, passed: Duration, is_sync_due: bool, cx: &mut Context<Self>) {
+        if !matches!(self.screen, Screen::Vault(_)) {
+            return;
+        }
+        if passed > TICK * 6 {
+            self.lock(LockReason::System, cx);
+        } else if self.active_at.elapsed() >= LOCK_AFTER {
+            self.lock(LockReason::Idle, cx);
+        } else if is_sync_due {
+            self.sync(cx);
+        }
+    }
+
+    #[cfg(test)]
+    fn last_seen_long_ago(&mut self) {
+        self.active_at = self
+            .active_at
+            .checked_sub(LOCK_AFTER)
+            .unwrap_or(self.active_at);
     }
 
     fn sync(&self, cx: &mut Context<Self>) {
@@ -248,3 +260,6 @@ impl Render for Shell {
             .child(screen)
     }
 }
+
+#[cfg(test)]
+mod tests;

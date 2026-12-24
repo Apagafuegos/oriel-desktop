@@ -179,6 +179,11 @@ impl Door {
         cx.notify();
     }
 
+    #[cfg(test)]
+    pub fn go_register(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.go(Step::Register, window, cx);
+    }
+
     fn wait_until(&mut self, retry_at: Option<i64>, cx: &mut Context<Self>) {
         self.retry_at = retry_at;
         let Some(retry_at) = retry_at else { return };

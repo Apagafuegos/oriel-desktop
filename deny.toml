@@ -46,9 +46,23 @@ ignore = true
 [bans]
 multiple-versions = "allow"
 wildcards = "deny"
+# Of our own repositories. Each has a tag.
+allow-wildcard-paths = true
 deny = [
     # GPUI changes a lot before 1.0. `oriel-ui` is the only place that has to follow.
-    { crate = "gpui", wrappers = GPUI },
+    { crate = "gpui", wrappers = [
+        "gpui-base",
+        "gpui-component",
+        "gpui-kit-assets",
+        "gpui_platform",
+        "gpui_platform_apple",
+        "gpui_platform_linux",
+        "gpui_platform_macos",
+        "gpui_platform_windows",
+        "gpui_renderer_d3d11",
+        "gpui_renderer_wgpu",
+        "oriel-ui",
+    ] },
 ]
 
 [sources]

@@ -4,6 +4,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use oriel_platform::{Cleared, Clipboard};
+use oriel_services::ServiceError;
 use oriel_services::requests::Reveal;
 use oriel_ui::gpui::{App, AppContext, Context, EventEmitter, SharedString, Task};
 
@@ -23,6 +24,10 @@ pub struct Copying {
     clearing: Option<Task<()>>,
 }
 impl EventEmitter<Told> for Copying {}
+
+/// The item wants the master password again before it gives away a secret.
+pub struct ConfirmAgain;
+impl EventEmitter<ConfirmAgain> for Copying {}
 
 impl Copying {
     pub fn new(services: Services, cx: &mut Context<Self>) -> Self {
@@ -48,7 +53,12 @@ impl Copying {
         });
         let clipboard = self.clipboard.clone();
         cx.spawn(async move |this, cx| {
-            let text = match value.await {
+            let value = value.await;
+            if matches!(value, Err(ServiceError::ConfirmationNeeded)) {
+                let _ = this.update(cx, |_, cx| cx.emit(ConfirmAgain));
+                return;
+            }
+            let text = match value {
                 Ok(text) => {
                     let copy = move || clipboard.copy(&text, is_secret);
                     match cx.background_spawn(async move { copy() }).await {
@@ -57,12 +67,14 @@ impl Copying {
                             format!("{}. {clears}", copied(&label)).into()
                         }
                         Ok(()) => copied(&label),
-                        Err(_) => error_text(oriel_services::ServiceError::Stopped),
+                        Err(_) => error_text(ServiceError::Stopped),
                     }
                 }
                 Err(error) => error_text(error),
             };
             let _ = this.update(cx, |this, cx| {
+                // Something that is not a secret has replaced the last one, so nothing is left to
+                // clear either.
                 this.clearing = is_secret.then(|| {
                     cx.spawn(async move |this, cx| {
                         cx.background_executor().timer(CLEAR_AFTER).await;

@@ -11,12 +11,12 @@ use oriel_ui::gpui::{
     Task, UniformListScrollHandle, Window, div, px, uniform_list,
 };
 use oriel_ui::{
-    Button, ButtonKind, InputEvent, InputState, Px, TextField, Typeset, icon, mark, notice,
-    palette, radius, space, text_input, typography, u,
+    Button, ButtonKind, InputEvent, InputState, Px, Scrollbar, TextField, Typeset, icon, mark,
+    notice, palette, radius, space, text_input, typography, u,
 };
 
 use super::detail::{Detail, DetailEvent};
-use super::nav::{Nav, Place, icon_of};
+use super::nav::{NARROW_RAIL, Nav, Place, RAIL, icon_of};
 use crate::Services;
 use crate::copying::{Copying, Told};
 use crate::texts::{Message, Text, count, error_text, m, t};
@@ -26,9 +26,12 @@ use oriel_ui::keymap::{
 };
 
 /// Below this, the rail shows only icons.
-const WIDE: f32 = 900.0;
+const WIDE: f32 = 1000.0;
 /// Below this, either the list or an item is there.
 const TWO_PANES: f32 = 720.0;
+const LIST: f32 = 320.0;
+/// Below this, the labels of an item are above their values.
+const DETAIL_WIDE: f32 = 480.0;
 const TOLD_FOR: Duration = Duration::from_secs(4);
 
 /// Asks the shell to sign in again.
@@ -50,6 +53,7 @@ pub struct Workspace {
     detail: Option<Entity<Detail>>,
     /// Matters only where there is room for one pane.
     is_item_open: bool,
+    focus: FocusHandle,
     list_focus: FocusHandle,
     scroll: UniformListScrollHandle,
     is_online: bool,
@@ -73,6 +77,12 @@ impl Workspace {
         cx.subscribe_in(&query, window, |this, _, event, window, cx| {
             if matches!(event, InputEvent::Change) {
                 this.selected = None;
+                // It searches the whole vault, whatever was on the screen before. Only the trash
+                // stays apart.
+                let is_searching = !this.query.read(cx).value().is_empty();
+                if is_searching && this.place != Place::Trash {
+                    this.place = Place::All;
+                }
                 this.fill(window, cx);
             }
         })
@@ -81,6 +91,10 @@ impl Workspace {
             this.tell(text.clone(), cx)
         })
         .detach();
+        // What had the focus may be gone, such as a password field. Without a focus here, no
+        // shortcut would work.
+        cx.on_focus_lost(window, |this, window, cx| this.rest(window, cx))
+            .detach();
         let index = Arc::new(Index::default());
         let mut this = Self {
             services,
@@ -95,6 +109,7 @@ impl Workspace {
             selected: None,
             detail: None,
             is_item_open: false,
+            focus: cx.focus_handle(),
             list_focus: cx.focus_handle(),
             scroll: UniformListScrollHandle::new(),
             is_online: true,
@@ -184,11 +199,17 @@ impl Workspace {
             let detail = cx.new(|cx| Detail::new(services, copying, id, window, cx));
             cx.subscribe_in(&detail, window, |this, _, event, window, cx| match event {
                 DetailEvent::Back => this.go_back(window, cx),
+                DetailEvent::Show => {
+                    this.is_item_open = true;
+                    cx.notify();
+                }
             })
             .detach();
             detail
         });
         self.selected = item_id;
+        // It was about the other item.
+        self.told = None;
         cx.notify();
     }
 
@@ -207,7 +228,7 @@ impl Workspace {
         }
     }
 
-    fn go(&mut self, place: Place, window: &mut Window, cx: &mut Context<Self>) {
+    pub fn go(&mut self, place: Place, window: &mut Window, cx: &mut Context<Self>) {
         self.place = place;
         self.selected = None;
         self.query.update(cx, |it, cx| it.set_value("", window, cx));
@@ -225,13 +246,31 @@ impl Workspace {
         cx.notify();
     }
 
-    fn copy(&self, fields: &[&str], cx: &mut Context<Self>) {
+    #[cfg(test)]
+    pub fn shown(&self) -> Vec<String> {
+        let rows = self.rows.iter();
+        rows.map(|it| self.index.items[*it].name.clone()).collect()
+    }
+
+    /// Puts the focus where the keys for the list work.
+    fn rest(&self, window: &mut Window, cx: &mut Context<Self>) {
+        // In a narrow window, the list may not be there.
+        let is_list_shown = !self.is_item_open || window.viewport_size().width >= px(TWO_PANES);
+        let place = if is_list_shown {
+            &self.list_focus
+        } else {
+            &self.focus
+        };
+        window.focus(place, cx);
+    }
+
+    fn copy(&self, fields: &[&str], window: &mut Window, cx: &mut Context<Self>) {
         if let Some(detail) = &self.detail {
-            detail.update(cx, |it, cx| it.copy_first(fields, cx));
+            detail.update(cx, |it, cx| it.copy_first(fields, window, cx));
         }
     }
 
-    fn row(&self, at: usize, cx: &Context<Self>) -> Option<AnyElement> {
+    fn row(&self, at: usize, has_keys: bool, cx: &Context<Self>) -> Option<AnyElement> {
         let item: &ItemSummary = self.index.items.get(*self.rows.get(at)?)?;
         let it = palette(cx);
         let is_selected = self.selected.as_ref() == Some(&item.id);
@@ -247,9 +286,13 @@ impl Workspace {
             .flex()
             .items_center()
             .gap(u(space::X3))
+            .w_full()
             .h(u(Px(56.0)))
             .px(u(space::X3))
             .rounded(u(radius::LG))
+            .border_2()
+            .border_color(oriel_ui::gpui::transparent_black())
+            .when(is_selected && has_keys, |this| this.border_color(it.focus))
             .cursor_pointer()
             .when(is_selected, |this| this.bg(it.surface_selected))
             .when(!is_selected, |this| {
@@ -279,12 +322,13 @@ impl Workspace {
             .on_click(cx.listener(move |this, _, window, cx| {
                 this.is_item_open = true;
                 this.select(Some(id.clone()), window, cx);
+                this.rest(window, cx);
                 cx.notify();
             }));
         Some(row.into_any_element())
     }
 
-    fn list(&self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
+    fn list(&self, cx: &mut Context<Self>) -> AnyElement {
         let it = palette(cx);
         let is_searching = !self.query.read(cx).value().is_empty();
         let nothing = match (self.is_loaded, self.rows.is_empty(), is_searching) {
@@ -293,13 +337,17 @@ impl Workspace {
             (_, _, false) if self.index.items.is_empty() => Some(t(Text::SearchEmpty)),
             _ => Some(t(Text::ListNone)),
         };
-        let is_focused = self.list_focus.is_focused(window);
         let label = count(Text::SearchResults, self.rows.len());
         let rows = uniform_list(
             "items",
             self.rows.len(),
-            cx.processor(|this, range: std::ops::Range<usize>, _, cx| {
-                range.filter_map(|at| this.row(at, cx)).collect::<Vec<_>>()
+            cx.processor(|this, range: std::ops::Range<usize>, window, cx| {
+                // Keys move the selection, so that is where the focus shows.
+                let has_keys =
+                    this.list_focus.is_focused(window) && window.last_input_was_keyboard();
+                range
+                    .filter_map(|at| this.row(at, has_keys, cx))
+                    .collect::<Vec<_>>()
             }),
         )
         .track_scroll(&self.scroll)
@@ -311,20 +359,47 @@ impl Workspace {
             .aria_label(label)
             .track_focus(&self.list_focus)
             .tab_index(0)
+            .relative()
             .flex_1()
             .min_h_0()
             .p(u(space::X2))
-            .rounded(u(radius::LG))
-            .border_2()
-            .border_color(oriel_ui::gpui::transparent_black())
-            .when(is_focused, |this| this.border_color(it.focus))
             .map(|this| match nothing {
                 Some(text) => {
                     this.child(div().p(u(space::X3)).text_color(it.text_muted).child(text))
                 }
-                None => this.child(rows),
+                None => this
+                    .child(rows)
+                    .child(Scrollbar::vertical(&self.scroll).viewport_from_layout()),
             })
             .into_any_element()
+    }
+
+    /// The message of the moment, at the bottom of a pane.
+    fn message(&self, cx: &Context<Self>) -> Option<AnyElement> {
+        let it = palette(cx);
+        let (text, _) = self.told.as_ref()?;
+        let message = div()
+            .id("told")
+            .role(Role::Status)
+            .aria_label(text.clone())
+            .max_w(u(Px(440.0)))
+            .px(u(space::X4))
+            .py(u(space::X3))
+            .rounded(u(radius::LG))
+            .shadow_lg()
+            .bg(it.primary_bg)
+            .text_color(it.primary_fg)
+            .typeset(&typography::LABEL)
+            .child(text.clone());
+        let place = div()
+            .absolute()
+            .bottom(u(space::X5))
+            .left_0()
+            .right_0()
+            .px(u(space::X3))
+            .flex()
+            .justify_center();
+        Some(place.child(message).into_any_element())
     }
 
     /// What the user should know about the vault as a whole.
@@ -373,11 +448,12 @@ impl Render for Workspace {
         let it = palette(cx);
         let width = window.viewport_size().width;
         let has_two_panes = width >= px(TWO_PANES);
+        let is_narrow = width < px(WIDE);
         let this = cx.entity().downgrade();
         let nav = Nav::new(
             self.index.clone(),
             self.place.clone(),
-            width < px(WIDE),
+            is_narrow,
             move |place, window, cx| {
                 let _ = this.update(cx, |this, cx| this.go(place, window, cx));
             },
@@ -385,19 +461,36 @@ impl Render for Workspace {
         )
         .render(cx);
         let states = self.states(cx);
+        let is_detail_shown = has_two_panes || self.is_item_open;
+        let place = self.place.name(&self.index);
         let list = div()
+            .relative()
             .flex()
             .flex_col()
             .h_full()
             .min_w_0()
             .map(|this| {
                 if has_two_panes {
-                    this.w(u(Px(320.0))).flex_none().border_r_1()
+                    this.w(u(Px(LIST))).flex_none().border_r_1()
                 } else {
                     this.flex_1()
                 }
             })
             .border_color(it.border_divider)
+            // The rail shows only icons then.
+            .when(is_narrow, |this| {
+                this.child(
+                    div()
+                        .id("place")
+                        .role(Role::Heading)
+                        .flex_none()
+                        .px(u(space::X5))
+                        .pt(u(space::X4))
+                        .typeset(&typography::TITLE)
+                        .truncate()
+                        .child(place),
+                )
+            })
             .child(
                 div()
                     .key_context("Search")
@@ -410,15 +503,23 @@ impl Render for Workspace {
                             .leading(icon("action.search", it.text_muted)),
                     ),
             )
-            .child(self.list(window, cx))
-            .children(states);
+            .child(self.list(cx))
+            .children(states)
+            .when(!is_detail_shown, |this| this.children(self.message(cx)));
         let detail = div()
+            .relative()
             .flex_1()
             .min_w_0()
             .h_full()
             .map(|this| match &self.detail {
                 Some(detail) => {
                     detail.update(cx, |it, _| it.can_go_back = !has_two_panes);
+                    // At a larger scale, the panes beside it take more of the window.
+                    let scale = f32::from(window.rem_size()) / 16.0;
+                    let rail = if is_narrow { NARROW_RAIL } else { RAIL };
+                    let list = if has_two_panes { LIST } else { 0.0 };
+                    let width = f32::from(width) / scale - rail - list;
+                    detail.update(cx, |it, _| it.is_wide = width >= DETAIL_WIDE);
                     this.child(detail.clone())
                 }
                 None => this.flex().items_center().justify_center().child(mark(
@@ -426,9 +527,11 @@ impl Render for Workspace {
                     it.border_divider,
                     it.border_divider,
                 )),
-            });
+            })
+            .children(self.message(cx));
         div()
             .key_context("Workspace")
+            .track_focus(&self.focus)
             .relative()
             .flex()
             .size_full()
@@ -442,45 +545,24 @@ impl Render for Workspace {
             .on_action(
                 cx.listener(|this, _: &SelectPrevious, window, cx| this.step(-1, window, cx)),
             )
-            .on_action(cx.listener(|this, _: &OpenItem, _, cx| {
-                this.is_item_open = this.detail.is_some();
+            .on_action(cx.listener(|this, _: &OpenItem, window, cx| {
+                if this.detail.is_some() {
+                    this.is_item_open = true;
+                    this.rest(window, cx);
+                }
                 cx.notify();
             }))
-            .on_action(cx.listener(|this, _: &CopyUsername, _, cx| {
-                this.copy(&["username", "email", "cardholder_name"], cx);
+            .on_action(cx.listener(|this, _: &CopyUsername, window, cx| {
+                this.copy(&["username", "email", "cardholder_name"], window, cx);
             }))
-            .on_action(cx.listener(|this, _: &CopyPassword, _, cx| {
-                this.copy(&["password", "key", "number", "private_key"], cx);
+            .on_action(cx.listener(|this, _: &CopyPassword, window, cx| {
+                this.copy(&["password", "key", "number", "private_key"], window, cx);
             }))
-            .on_action(cx.listener(|this, _: &CopyCode, _, cx| this.copy(&["totp"], cx)))
+            .on_action(
+                cx.listener(|this, _: &CopyCode, window, cx| this.copy(&["totp"], window, cx)),
+            )
             .child(nav)
             .when(has_two_panes || !self.is_item_open, |this| this.child(list))
-            .when(has_two_panes || self.is_item_open, |this| {
-                this.child(detail)
-            })
-            .children(self.told.as_ref().map(|(text, _)| {
-                div()
-                    .absolute()
-                    .bottom(u(space::X5))
-                    .left_0()
-                    .right_0()
-                    .flex()
-                    .justify_center()
-                    .child(
-                        div()
-                            .id("told")
-                            .role(Role::Status)
-                            .aria_label(text.clone())
-                            .max_w(u(Px(440.0)))
-                            .px(u(space::X4))
-                            .py(u(space::X3))
-                            .rounded(u(radius::LG))
-                            .shadow_lg()
-                            .bg(it.primary_bg)
-                            .text_color(it.primary_fg)
-                            .typeset(&typography::LABEL)
-                            .child(text.clone()),
-                    )
-            }))
+            .when(is_detail_shown, |this| this.child(detail))
     }
 }

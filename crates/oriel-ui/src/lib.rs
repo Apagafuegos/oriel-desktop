@@ -14,6 +14,7 @@ pub use field::{TextField, masked_input, text_input};
 pub use gpui;
 pub use gpui_component::Root;
 pub use gpui_component::input::{InputEvent, InputState};
+pub use gpui_component::scroll::Scrollbar;
 pub use oriel_theme::{Px, i18n, radius, space, typography};
 pub use secret::{conceal_later, concealed};
 pub use theme::{Appearance, MONO, Palette, SANS, Typeset, palette, set_appearance, set_scale, u};

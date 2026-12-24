@@ -95,11 +95,19 @@ pub fn palette(cx: &App) -> Palette {
 }
 
 /// Also call this with [`Appearance::System`] when the system changes.
+///
+/// `ORIEL_APPEARANCE` stands above it, to try out the others.
 pub fn set_appearance(appearance: Appearance, cx: &mut App) {
     let is_dark = matches!(
         cx.window_appearance(),
         WindowAppearance::Dark | WindowAppearance::VibrantDark
     );
+    let appearance = match std::env::var("ORIEL_APPEARANCE").as_deref() {
+        Ok("light") => Appearance::Light,
+        Ok("dark") => Appearance::Dark,
+        Ok("contrast") => Appearance::HighContrast,
+        _ => appearance,
+    };
     let theme = match appearance {
         Appearance::HighContrast => &HIGH_CONTRAST,
         Appearance::Dark => &DARK,

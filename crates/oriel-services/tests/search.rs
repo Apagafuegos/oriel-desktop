@@ -166,3 +166,15 @@ fn search_is_fast_on_ten_thousand_items() {
         assert!(p95 < Duration::from_millis(16), "p95 was {p95:?}");
     }
 }
+
+#[test]
+fn every_character_stands_for_itself() {
+    let items = vec![
+        summary("bank", "Bank", None, &[], None, &[]),
+        summary("shop", "Shop!", None, &[], None, &[]),
+    ];
+    let mut search = Search::new(index(items, Vec::new()));
+
+    assert_eq!(search.find("shop!"), vec![1]);
+    assert!(search.find("!x").is_empty());
+}

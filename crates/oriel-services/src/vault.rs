@@ -8,7 +8,7 @@ use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
 use oriel_crypto::{SecretVec, UserKey, UserSubkeys};
-use oriel_domain::models::{Folder, ItemSummary, VaultItem};
+use oriel_domain::models::{Folder, ItemData, ItemSummary, VaultItem};
 use oriel_domain::totp::{parse_otp, totp_at};
 use oriel_store::sync::{RemoteItemDelta, SyncOutcome};
 use oriel_store::{StoredItem, VaultStore};
@@ -145,7 +145,7 @@ impl Vault {
                         Some(_) if row.deleted_at.is_some() => {}
                         Some(id) => index.folders.extend(open.folder(id, row)),
                         None => match open.item(row) {
-                            Ok(item) => index.items.push(open.summary(row, &item)),
+                            Ok(item) => index.items.push(Open::summary(row, &item)),
                             Err(_) => index.damaged += 1,
                         },
                     }
@@ -178,9 +178,9 @@ impl Vault {
                 return Err(ServiceError::ConfirmationNeeded);
             }
             if value.is_code {
-                return code_of(value.text).map(|it| it.text);
+                return code_of(&value.text).map(|it| it.text);
             }
-            Ok(Zeroizing::new(value.text.to_owned()))
+            Ok(Zeroizing::new(value.text.into_owned()))
         })
     }
 
@@ -191,7 +191,7 @@ impl Vault {
                 return Err(ServiceError::ConfirmationNeeded);
             }
             let value = value(&item, "totp").ok_or(ServiceError::NotFound)?;
-            code_of(value.text)
+            code_of(&value.text)
         })
     }
 
@@ -249,8 +249,7 @@ impl Vault {
                 && let Ok(item) = open.item(&row)
             {
                 remote.item_version = item.item_version;
-                remote.domains = open
-                    .summary(&row, &item)
+                remote.domains = Open::summary(&row, &item)
                     .uris
                     .into_iter()
                     .map(|it| it.uri)
@@ -290,9 +289,11 @@ impl Open {
         VaultItem::from_json(json.expose()).map_err(|_| ServiceError::Damaged)
     }
 
-    #[allow(clippy::unused_self)]
-    fn summary(&self, row: &StoredItem, item: &VaultItem) -> ItemSummary {
+    fn summary(row: &StoredItem, item: &VaultItem) -> ItemSummary {
         let mut summary = ItemSummary::new(&row.item_id, item);
+        if let ItemData::SshKey(key) = &item.data {
+            summary.subtitle = ssh_name(&key.public_key).map(str::to_owned);
+        }
         summary.deleted_at = summary
             .deleted_at
             .or(row.deleted_at.map(oriel_domain::models::UnixMillis));
@@ -312,6 +313,15 @@ impl Open {
     }
 }
 
+/// What the owner called an SSH key, such as `jane@laptop`, or else its type. Nobody knows a key by
+/// its fingerprint.
+fn ssh_name(public_key: &str) -> Option<&str> {
+    let mut parts = public_key.trim().splitn(3, char::is_whitespace);
+    let kind = parts.next().filter(|it| !it.is_empty());
+    let comment = parts.nth(1).map(str::trim).filter(|it| !it.is_empty());
+    comment.or(kind)
+}
+
 fn code_of(saved: &str) -> Result<Code, ServiceError> {
     let config = parse_otp(saved).map_err(|_| ServiceError::Damaged)?;
     let now = u64::try_from(now_ms() / 1000).unwrap_or_default();
@@ -321,4 +331,23 @@ fn code_of(saved: &str) -> Result<Code, ServiceError> {
         remaining_secs: code.remaining_secs,
         period_secs: code.period,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_ssh_key_goes_by_its_comment() {
+        assert_eq!(
+            ssh_name("ssh-ed25519 AAAA jane@laptop"),
+            Some("jane@laptop")
+        );
+        assert_eq!(
+            ssh_name("ssh-ed25519 AAAA My old key\n"),
+            Some("My old key")
+        );
+        assert_eq!(ssh_name("ssh-ed25519 AAAA "), Some("ssh-ed25519"));
+        assert_eq!(ssh_name(""), None);
+    }
 }

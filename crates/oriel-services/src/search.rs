@@ -3,7 +3,7 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use nucleo::pattern::{CaseMatching, Normalization, Pattern};
+use nucleo::pattern::{AtomKind, CaseMatching, Normalization, Pattern};
 use nucleo::{Config, Matcher, Utf32String};
 
 use crate::{Index, ItemSummary};
@@ -120,9 +120,10 @@ impl Word {
     }
 }
 
-/// Case-insensitive, and an accent never hides a match.
+/// Case-insensitive, and an accent never hides a match. Every character stands for itself.
 fn parse(text: &str) -> Pattern {
-    Pattern::parse(text, CaseMatching::Ignore, Normalization::Smart)
+    let (case, accents) = (CaseMatching::Ignore, Normalization::Smart);
+    Pattern::new(text, case, accents, AtomKind::Fuzzy)
 }
 
 /// The best weighted match over every text of the item.

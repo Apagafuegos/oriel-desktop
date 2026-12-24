@@ -1,0 +1,128 @@
+//! The app with the keyboard only, against a real server. Without `ORIEL_SERVER_BIN`, this does
+//! nothing.
+
+#![allow(clippy::unwrap_used)]
+
+#[path = "../../../oriel-services/tests/support/mod.rs"]
+mod support;
+
+use std::time::Duration;
+
+use oriel_services::Service;
+use oriel_services::bridge::ServiceRuntime;
+use oriel_ui::gpui::{TestAppContext, VisualTestContext};
+use support::{OtherDevice, PASSWORD, Server, id};
+
+use super::*;
+use crate::views::nav::Place;
+
+/// Lets the services work until it is so.
+fn wait(cx: &mut VisualTestContext, mut is_so: impl FnMut(&mut VisualTestContext) -> bool) {
+    for _ in 0..1200 {
+        cx.run_until_parked();
+        if is_so(cx) {
+            return;
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    panic!("nothing happened");
+}
+
+fn vault(shell: &Entity<Shell>, cx: &VisualTestContext) -> Option<Entity<Workspace>> {
+    shell.read_with(cx, |it, _| match &it.screen {
+        Screen::Vault(vault) => Some(vault.clone()),
+        _ => None,
+    })
+}
+fn is_locked(shell: &Entity<Shell>, cx: &VisualTestContext) -> bool {
+    shell.read_with(cx, |it, _| matches!(it.screen, Screen::Door(_)))
+}
+
+fn secondary(key: &str) -> String {
+    format!(
+        "{}-{key}",
+        if cfg!(target_os = "macos") {
+            "cmd"
+        } else {
+            "ctrl"
+        }
+    )
+}
+
+#[test]
+fn from_a_new_account_to_a_locked_vault() {
+    let Some(server) = Server::start() else {
+        return;
+    };
+    let folder = tempfile::tempdir().unwrap();
+    let runtime = ServiceRuntime::start(|events| Service::new(folder.path(), events)).unwrap();
+    let services = runtime.handle();
+
+    let mut cx = TestAppContext::single();
+    cx.update(oriel_ui::init);
+    let (shell, cx) = cx.add_window_view(|window, cx| Shell::new(Ok(services), window, cx));
+    wait(cx, |cx| is_locked(&shell, cx));
+
+    let door = shell.read_with(cx, |it, _| match &it.screen {
+        Screen::Door(door) => door.clone(),
+        _ => unreachable!(),
+    });
+    door.update_in(cx, |it, window, cx| it.go_register(window, cx));
+    drop(door);
+    for text in [&server.url(), "jane@example.com", PASSWORD, PASSWORD] {
+        cx.simulate_input(text);
+        cx.simulate_keystrokes("enter");
+    }
+    wait(cx, |cx| vault(&shell, cx).is_some());
+
+    // Another device adds something.
+    let other = OtherDevice::sign_in(&server);
+    for name in ["Harbor Books", "City Library"] {
+        let item = serde_json::json!({
+            "schema_version": 1, "item_version": 1, "created_at": 1, "updated_at": 1, "name": name,
+            "data": { "login": { "username": "jane", "password": "p" } },
+        });
+        other.put_item(&id(), 0, &item);
+    }
+    shell.update(cx, |it, cx| it.sync(cx));
+    let names = |cx: &VisualTestContext| {
+        let vault = vault(&shell, cx);
+        vault.map_or_else(Vec::new, |it| it.read_with(cx, |it, _| it.shown()))
+    };
+    wait(cx, |cx| names(cx) == ["City Library", "Harbor Books"]);
+    cx.simulate_input("harbr");
+    assert_eq!(names(cx), ["Harbor Books"]);
+    cx.simulate_keystrokes("escape");
+    assert_eq!(names(cx).len(), 2);
+
+    // A search finds everything, also from a place that does not have it.
+    let open = vault(&shell, cx).unwrap();
+    open.update_in(cx, |it, window, cx| it.go(Place::Favorites, window, cx));
+    drop(open);
+    assert!(names(cx).is_empty());
+    cx.simulate_keystrokes(&secondary("f"));
+    cx.simulate_input("libr");
+    assert_eq!(names(cx), ["City Library"]);
+
+    // Nothing of the vault is left in the interface.
+    let weak = vault(&shell, cx).unwrap().downgrade();
+    cx.simulate_keystrokes(&secondary("l"));
+    wait(cx, |cx| is_locked(&shell, cx));
+    assert!(weak.upgrade().is_none());
+
+    cx.simulate_input("wrong");
+    cx.simulate_keystrokes("enter");
+    std::thread::sleep(Duration::from_secs(3));
+    cx.run_until_parked();
+    assert!(is_locked(&shell, cx));
+    cx.simulate_input(PASSWORD);
+    cx.simulate_keystrokes("enter");
+    wait(cx, |cx| vault(&shell, cx).is_some());
+
+    // Also when the user has gone.
+    shell.update(cx, |it, cx| {
+        it.last_seen_long_ago();
+        it.check(Duration::ZERO, false, cx);
+    });
+    wait(cx, |cx| is_locked(&shell, cx));
+}

@@ -3,12 +3,13 @@
 use oriel_services::{Index, ItemKind, ItemSummary};
 use oriel_ui::gpui::prelude::*;
 use oriel_ui::gpui::{AnyElement, App, ClickEvent, ElementId, Role, SharedString, Window, div};
-use oriel_ui::{
-    Px, Typeset, focus_ring, icon, mark, palette, radius, space, tooltip, typography, u,
-};
+use oriel_ui::{Px, Typeset, icon, mark, palette, radius, space, tooltip, typography, u};
 
 use crate::copying::keys;
 use crate::texts::{Message, Text, m, t};
+
+pub const RAIL: f32 = 208.0;
+pub const NARROW_RAIL: f32 = 52.0;
 
 #[derive(Clone, PartialEq, Eq)]
 pub enum Place {
@@ -20,6 +21,7 @@ pub enum Place {
     Trash,
 }
 
+const FOLDER: &str = "item.folder";
 const KINDS: [(ItemKind, &str, Text); 6] = [
     (ItemKind::Login, "item.login", Text::NavLogin),
     (
@@ -49,6 +51,23 @@ impl Place {
             Self::Kind(kind) => item.kind == *kind,
             Self::Folder(id) => item.folder_id.as_ref() == Some(id),
             Self::Trash => false,
+        }
+    }
+
+    pub fn name(&self, index: &Index) -> SharedString {
+        match self {
+            Self::All => t(Text::NavAll),
+            Self::Favorites => t(Text::NavFavorites),
+            Self::Kind(kind) => KINDS
+                .iter()
+                .find(|it| it.0 == *kind)
+                .map_or_else(SharedString::default, |it| t(it.2)),
+            Self::Folder(id) => index
+                .folders
+                .iter()
+                .find(|it| it.id == *id)
+                .map_or_else(SharedString::default, |it| it.name.clone().into()),
+            Self::Trash => t(Text::NavTrash),
         }
     }
 
@@ -116,7 +135,7 @@ impl Nav {
             .items_center()
             .gap(u(space::X3))
             .h(u(Px(36.0)))
-            .px(u(if is_narrow { space::X2 } else { space::X3 }))
+            .px(u(Px(if is_narrow { 6.0 } else { 10.0 })))
             .rounded(u(radius::MD))
             .cursor_pointer()
             .typeset(&typography::LABEL)
@@ -125,8 +144,19 @@ impl Nav {
             .when(!is_current, |this| {
                 this.hover(move |this| this.bg(it.rail_active.opacity(0.5)))
             })
-            .focus_visible(move |this| this.shadow(focus_ring(it.rail_fg, it.rail_base)))
-            .child(icon(image, color))
+            .border_2()
+            .border_color(oriel_ui::gpui::transparent_black())
+            // Inside, because the scrolling list would cut off a ring around it.
+            .focus_visible(move |this| this.border_color(it.rail_fg))
+            .map(|this| {
+                // Without their names, all folders would look the same.
+                if is_narrow && image == FOLDER {
+                    let start: String = label.trim().chars().take(2).collect();
+                    this.justify_center().child(start)
+                } else {
+                    this.child(icon(image, color))
+                }
+            })
             .when(!is_narrow, |this| {
                 this.child(div().flex_1().min_w_0().truncate().child(label.clone()))
             })
@@ -184,7 +214,7 @@ impl Nav {
         for (at, folder) in self.index.folders.iter().enumerate() {
             let place = Place::Folder(folder.id.clone());
             let name = folder.name.clone().into();
-            places.push(self.place(("folder", at), "item.folder", name, place, cx));
+            places.push(self.place(("folder", at), FOLDER, name, place, cx));
         }
         let trash = self.place("trash", "vault.trash", t(Text::NavTrash), Place::Trash, cx);
         let lock = self
@@ -195,7 +225,7 @@ impl Nav {
             .flex_col()
             .flex_none()
             .h_full()
-            .w(u(Px(if self.is_narrow { 52.0 } else { 208.0 })))
+            .w(u(Px(if self.is_narrow { NARROW_RAIL } else { RAIL })))
             .p(u(space::X2))
             .gap(u(space::X2))
             .bg(it.rail_base)

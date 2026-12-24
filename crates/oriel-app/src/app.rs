@@ -7,7 +7,7 @@ use oriel_services::bridge::ServiceRuntime;
 use oriel_services::{Event, Service, ServiceError};
 use oriel_ui::Root;
 use oriel_ui::gpui::{
-    self, AppContext, Bounds, SharedString, TitlebarOptions, WindowBounds, WindowOptions, px, size,
+    AppContext, Bounds, SharedString, TitlebarOptions, WindowBounds, WindowOptions, px, size,
 };
 
 use crate::shell::Shell;
@@ -37,7 +37,6 @@ impl App {
     }
 
     /// Runs until the window is closed.
-    #[must_use]
     pub fn run(self, is_smoke_test: bool) -> ExitCode {
         let has_failed = Rc::new(Cell::new(false));
         let services = self.services.as_ref();

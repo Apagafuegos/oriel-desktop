@@ -5091,11 +5091,15 @@ dependencies = [
 name = "oriel-app"
 version = "0.1.0"
 dependencies = [
+ "base64 0.22.1",
+ "oriel-crypto",
+ "oriel-domain",
  "oriel-platform",
  "oriel-services",
  "oriel-ui",
  "serde_json",
  "tempfile",
+ "uuid",
 ]
 
 [[package]]

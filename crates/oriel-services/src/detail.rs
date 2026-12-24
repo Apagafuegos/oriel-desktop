@@ -1,6 +1,8 @@
 //! What the item view shows. One table decides the order of the fields and which of them are
 //! secret, both for showing an item and for reading one value of it.
 
+use std::borrow::Cow;
+
 use oriel_domain::SecretString;
 use oriel_domain::models::{CustomFieldKind, Identity, ItemData, ItemKind, UnixMillis, VaultItem};
 
@@ -64,7 +66,7 @@ enum Shape {
 struct Entry<'a> {
     id: String,
     name: Option<&'a str>,
-    value: &'a str,
+    value: Cow<'a, str>,
     shape: Shape,
 }
 
@@ -77,7 +79,7 @@ impl<'a> Entries<'a> {
             self.0.push(Entry {
                 id: id.into(),
                 name: None,
-                value,
+                value: value.into(),
                 shape,
             });
         }
@@ -127,8 +129,20 @@ fn entries(item: &VaultItem) -> Vec<Entry<'_>> {
             it.text("cardholder_name", card.cardholder_name.as_ref());
             it.text("brand", card.brand.as_ref());
             it.secret("number", card.number.as_ref());
-            it.text("exp_month", card.exp_month.as_ref());
-            it.text("exp_year", card.exp_year.as_ref());
+            match (&card.exp_month, &card.exp_year) {
+                (Some(month), Some(year)) if !month.is_empty() && !year.is_empty() => {
+                    it.0.push(Entry {
+                        id: "expires".to_owned(),
+                        name: None,
+                        value: format!("{month:0>2} / {year}").into(),
+                        shape: Shape::Text,
+                    });
+                }
+                (month, year) => {
+                    it.text("exp_month", month.as_ref());
+                    it.text("exp_year", year.as_ref());
+                }
+            }
             it.secret("security_code", card.security_code.as_ref());
         }
         ItemData::Identity(identity) => add_identity(&mut it, identity),
@@ -156,7 +170,7 @@ fn entries(item: &VaultItem) -> Vec<Entry<'_>> {
             it.0.push(Entry {
                 id: format!("custom/{at}"),
                 name: Some(field.name.as_deref().unwrap_or_default()),
-                value: value.expose(),
+                value: value.expose().into(),
                 shape,
             });
         }
@@ -202,8 +216,8 @@ impl ItemDetail {
                 id: it.id,
                 name: it.name.map(str::to_owned),
                 value: match it.shape {
-                    Shape::Text => FieldValue::Text(it.value.to_owned()),
-                    Shape::Address => FieldValue::Address(it.value.to_owned()),
+                    Shape::Text => FieldValue::Text(it.value.into_owned()),
+                    Shape::Address => FieldValue::Address(it.value.into_owned()),
                     Shape::Flag => FieldValue::Flag(it.value == "true"),
                     Shape::Secret => FieldValue::Secret,
                     Shape::SecretText => FieldValue::SecretText,
@@ -227,7 +241,7 @@ impl ItemDetail {
 
 /// One value of an item.
 pub(crate) struct Value<'a> {
-    pub text: &'a str,
+    pub text: Cow<'a, str>,
     pub is_secret: bool,
     /// `text` is what the codes are made from. It is never shown.
     pub is_code: bool,
@@ -286,11 +300,21 @@ mod tests {
             }
         }
         assert_eq!(
-            value(&item, "custom/0").map(|it| (it.text, it.is_secret)),
-            Some(("SECRET-pin", true))
+            value(&item, "custom/0").map(|it| (it.text.into_owned(), it.is_secret)),
+            Some(("SECRET-pin".to_owned(), true))
         );
         assert!(value(&item, "totp").is_some_and(|it| it.is_code));
         assert!(value(&item, "nothing").is_none());
+    }
+
+    #[test]
+    fn a_card_expires_on_one_day() {
+        let card = |data| item(serde_json::json!({ "data": { "payment_card": data } }));
+        let whole = card(serde_json::json!({ "exp_month": "4", "exp_year": "2029" }));
+        assert_eq!(value(&whole, "expires").unwrap().text, "04 / 2029");
+        let half = card(serde_json::json!({ "exp_month": "", "exp_year": "2029" }));
+        assert!(value(&half, "expires").is_none());
+        assert_eq!(value(&half, "exp_year").unwrap().text, "2029");
     }
 
     #[test]

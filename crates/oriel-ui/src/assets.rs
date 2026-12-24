@@ -10,6 +10,12 @@ pub struct Assets;
 
 impl AssetSource for Assets {
     fn load(&self, path: &str) -> Result<Option<Cow<'static, [u8]>>> {
+        // The icons are lines. A filled one shows a state, such as being a favorite.
+        if let Some(name) = path.strip_suffix("/filled") {
+            let svg = oriel_theme::icon(name);
+            let fill = |it: &str| it.replacen("fill=\"none\"", "fill=\"currentColor\"", 1);
+            return Ok(svg.map(|it| Cow::Owned(fill(it).into_bytes())));
+        }
         let svg = match path {
             "mark/sides" => Some(SIDES),
             "mark/middle" => Some(MIDDLE),
