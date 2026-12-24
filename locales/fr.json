@@ -11,6 +11,8 @@
   "account.weak": "Ce mot de passe est trop facile à deviner. Quatre mots au hasard ou plus sont un bon choix.",
   "account.working": "Un instant…",
   "app.failed": "Une erreur s’est produite. Réessayez.",
+  "app.folder": "Oriel ne peut pas utiliser son dossier : {folder}",
+  "app.running": "Oriel est déjà en cours d’exécution.",
   "app.settings": "Paramètres",
   "app.tryAgain": "Réessayer",
   "app.unlocking": "Déverrouillage…",

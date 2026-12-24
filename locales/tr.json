@@ -11,6 +11,8 @@
   "account.weak": "Bu parolayı tahmin etmek çok kolay. Rastgele dört veya daha fazla sözcük iyi bir seçimdir.",
   "account.working": "Bir dakika…",
   "app.failed": "Bir sorun oluştu. Tekrar deneyin.",
+  "app.folder": "Oriel klasörünü kullanamıyor: {folder}",
+  "app.running": "Oriel zaten çalışıyor.",
   "app.settings": "Ayarlar",
   "app.tryAgain": "Tekrar dene",
   "app.unlocking": "Kilit açılıyor…",

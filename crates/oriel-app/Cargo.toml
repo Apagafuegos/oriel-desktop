@@ -8,6 +8,9 @@ license.workspace = true
 repository.workspace = true
 publish.workspace = true
 
+[lib]
+name = "oriel_app"
+
 [[bin]]
 name = "oriel"
 path = "src/main.rs"

@@ -11,6 +11,8 @@
   "account.weak": "此密码太容易被猜到。建议使用四个或更多随机单词。",
   "account.working": "请稍候…",
   "app.failed": "出了问题，请重试。",
+  "app.folder": "Oriel 无法使用其文件夹：{folder}",
+  "app.running": "Oriel 已在运行。",
   "app.settings": "设置",
   "app.tryAgain": "重试",
   "app.unlocking": "正在解锁…",

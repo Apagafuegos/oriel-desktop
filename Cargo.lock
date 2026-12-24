@@ -5158,9 +5158,9 @@ version = "0.1.0"
 dependencies = [
  "arboard",
  "dirs",
- "libc",
- "sha2 0.11.3",
+ "rustix",
  "thiserror 2.0.24",
+ "zeroize",
 ]
 
 [[package]]

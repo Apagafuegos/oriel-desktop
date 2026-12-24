@@ -247,3 +247,11 @@ pub fn notice(
         .child(icon("state.error", it.danger).size(u(Px(18.0))))
         .child(div().min_w_0().flex_1().child(text))
 }
+
+/// For `.tooltip()` of an element that shows no text itself.
+pub fn tooltip(
+    text: impl Into<SharedString>,
+) -> impl Fn(&mut Window, &mut App) -> gpui::AnyView + 'static {
+    let text = text.into();
+    move |window, cx| Tooltip::new(text.clone()).build(window, cx)
+}

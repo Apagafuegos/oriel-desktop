@@ -29,9 +29,11 @@ impl Request<Mock> for Wait {
 }
 
 fn start() -> (ServiceRuntime<Mock, u32>, tokio::runtime::Runtime) {
-    let services = ServiceRuntime::start(|events| Mock {
-        finished: AtomicU32::new(0),
-        events,
+    let services = ServiceRuntime::start(|events| {
+        Ok(Mock {
+            finished: AtomicU32::new(0),
+            events,
+        })
     })
     .unwrap();
     // Stands for the executor of the interface, which knows nothing about the services.

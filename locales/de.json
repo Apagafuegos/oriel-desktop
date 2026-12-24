@@ -11,6 +11,8 @@
   "account.weak": "Dieses Passwort ist zu leicht zu erraten. Vier oder mehr zufällige Wörter sind eine gute Wahl.",
   "account.working": "Einen Moment…",
   "app.failed": "Etwas ist schiefgelaufen. Versuche es noch einmal.",
+  "app.folder": "Oriel kann seinen Ordner nicht verwenden: {folder}",
+  "app.running": "Oriel läuft bereits.",
   "app.settings": "Einstellungen",
   "app.tryAgain": "Erneut versuchen",
   "app.unlocking": "Wird entsperrt…",

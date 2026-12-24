@@ -11,6 +11,8 @@
   "account.weak": "このパスワードは推測されやすすぎます。ランダムな単語を 4 つ以上並べるのがおすすめです。",
   "account.working": "お待ちください…",
   "app.failed": "問題が発生しました。もう一度お試しください。",
+  "app.folder": "Oriel はフォルダを使用できません: {folder}",
+  "app.running": "Oriel はすでに起動しています。",
   "app.settings": "設定",
   "app.tryAgain": "再試行",
   "app.unlocking": "ロック解除中…",

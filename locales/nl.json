@@ -11,6 +11,8 @@
   "account.weak": "Dit wachtwoord is te makkelijk te raden. Vier of meer willekeurige woorden zijn een goede keuze.",
   "account.working": "Een ogenblik…",
   "app.failed": "Er is iets misgegaan. Probeer het opnieuw.",
+  "app.folder": "Oriel kan zijn map niet gebruiken: {folder}",
+  "app.running": "Oriel is al actief.",
   "app.settings": "Instellingen",
   "app.tryAgain": "Opnieuw proberen",
   "app.unlocking": "Ontgrendelen…",

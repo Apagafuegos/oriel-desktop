@@ -10,6 +10,7 @@ use std::net::{TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU16, Ordering};
 use std::time::Duration;
 
 use base64::Engine;
@@ -40,6 +41,18 @@ struct Server {
     process: Child,
     port: u16,
     folder: tempfile::TempDir,
+}
+
+/// Asking the system for one could give two tests the same.
+fn free_port() -> u16 {
+    static NEXT: AtomicU16 = AtomicU16::new(0);
+    let first = 20_000 + u16::try_from(std::process::id() % 10_000).unwrap();
+    loop {
+        let port = first + NEXT.fetch_add(1, Ordering::SeqCst);
+        if TcpListener::bind(("127.0.0.1", port)).is_ok() {
+            return port;
+        }
+    }
 }
 
 fn run_server(binary: &std::ffi::OsStr, folder: &Path, port: u16) -> Child {
@@ -74,11 +87,7 @@ impl Server {
             return None;
         };
         let folder = tempfile::tempdir().unwrap();
-        let port = TcpListener::bind("127.0.0.1:0")
-            .unwrap()
-            .local_addr()
-            .unwrap()
-            .port();
+        let port = free_port();
         Some(Self {
             process: run_server(&binary, folder.path(), port),
             port,
@@ -256,8 +265,7 @@ struct Desktop {
 
 impl Desktop {
     fn start(folder: &Path) -> Self {
-        let runtime =
-            ServiceRuntime::start(|events| Service::new(folder, events).unwrap()).unwrap();
+        let runtime = ServiceRuntime::start(|events| Service::new(folder, events)).unwrap();
         Self {
             handle: runtime.handle(),
             _runtime: runtime,

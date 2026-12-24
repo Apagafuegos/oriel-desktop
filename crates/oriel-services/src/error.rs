@@ -39,6 +39,8 @@ pub enum ServiceError {
     Damaged,
     #[error("the file system refused")]
     Storage,
+    #[error("another process uses the folder")]
+    AlreadyRunning,
     #[error("the application is closing")]
     Stopped,
 }

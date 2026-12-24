@@ -5,15 +5,16 @@
 mod assets;
 mod controls;
 mod field;
+pub mod keymap;
 mod secret;
 mod theme;
 
-pub use controls::{Button, ButtonKind, IconButton, focus_ring, icon, mark, notice};
+pub use controls::{Button, ButtonKind, IconButton, focus_ring, icon, mark, notice, tooltip};
 pub use field::{TextField, masked_input, text_input};
 pub use gpui;
 pub use gpui_component::Root;
 pub use gpui_component::input::{InputEvent, InputState};
-pub use oriel_theme::{i18n, radius, space, typography};
+pub use oriel_theme::{Px, i18n, radius, space, typography};
 pub use secret::{conceal_later, concealed};
 pub use theme::{Appearance, MONO, Palette, SANS, Typeset, palette, set_appearance, set_scale, u};
 

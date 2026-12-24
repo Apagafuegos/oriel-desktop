@@ -11,6 +11,8 @@
   "account.weak": "Esta senha é fácil demais de adivinhar. Quatro ou mais palavras aleatórias são uma boa escolha.",
   "account.working": "Um momento…",
   "app.failed": "Algo deu errado. Tente novamente.",
+  "app.folder": "O Oriel não consegue usar a sua pasta: {folder}",
+  "app.running": "O Oriel já está em execução.",
   "app.settings": "Configurações",
   "app.tryAgain": "Tentar novamente",
   "app.unlocking": "Desbloqueando…",

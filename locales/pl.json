@@ -11,6 +11,8 @@
   "account.weak": "To hasło zbyt łatwo odgadnąć. Dobrym wyborem są co najmniej cztery losowe słowa.",
   "account.working": "Chwileczkę…",
   "app.failed": "Coś poszło nie tak. Spróbuj ponownie.",
+  "app.folder": "Oriel nie może użyć swojego folderu: {folder}",
+  "app.running": "Oriel jest już uruchomiony.",
   "app.settings": "Ustawienia",
   "app.tryAgain": "Spróbuj ponownie",
   "app.unlocking": "Odblokowywanie…",

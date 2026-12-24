@@ -11,6 +11,8 @@
   "account.weak": "This password is too easy to guess. Four or more random words are a good choice.",
   "account.working": "One moment…",
   "app.failed": "Something went wrong. Try again.",
+  "app.folder": "Oriel cannot use its folder: {folder}",
+  "app.running": "Oriel is already running.",
   "app.settings": "Settings",
   "app.tryAgain": "Try again",
   "app.unlocking": "Unlocking…",

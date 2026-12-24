@@ -11,6 +11,8 @@
   "account.weak": "이 비밀번호는 추측하기 너무 쉽습니다. 무작위 단어 네 개 이상을 사용하는 것이 좋습니다.",
   "account.working": "잠시만 기다리세요…",
   "app.failed": "문제가 발생했습니다. 다시 시도하세요.",
+  "app.folder": "Oriel이 폴더를 사용할 수 없습니다: {folder}",
+  "app.running": "Oriel이 이미 실행 중입니다.",
   "app.settings": "설정",
   "app.tryAgain": "다시 시도",
   "app.unlocking": "잠금 해제 중…",

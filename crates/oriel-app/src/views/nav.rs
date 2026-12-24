@@ -1,0 +1,242 @@
+//! The places of the vault, in the rail on the left.
+
+use oriel_services::{Index, ItemKind, ItemSummary};
+use oriel_ui::gpui::prelude::*;
+use oriel_ui::gpui::{AnyElement, App, ClickEvent, ElementId, Role, SharedString, Window, div};
+use oriel_ui::{
+    Px, Typeset, focus_ring, icon, mark, palette, radius, space, tooltip, typography, u,
+};
+
+use crate::copying::keys;
+use crate::texts::{Message, Text, m, t};
+
+#[derive(Clone, PartialEq, Eq)]
+pub enum Place {
+    All,
+    Favorites,
+    Kind(ItemKind),
+    /// By its id.
+    Folder(String),
+    Trash,
+}
+
+const KINDS: [(ItemKind, &str, Text); 6] = [
+    (ItemKind::Login, "item.login", Text::NavLogin),
+    (
+        ItemKind::PaymentCard,
+        "item.paymentCard",
+        Text::NavPaymentCard,
+    ),
+    (ItemKind::Identity, "item.identity", Text::NavIdentity),
+    (ItemKind::SecureNote, "item.secureNote", Text::NavSecureNote),
+    (ItemKind::SshKey, "item.sshKey", Text::NavSshKey),
+    (ItemKind::ApiKey, "item.apiKey", Text::NavApiKey),
+];
+
+pub fn icon_of(kind: &ItemKind) -> &'static str {
+    let known = KINDS.iter().find(|it| it.0 == *kind);
+    known.map_or("item.customField", |it| it.1)
+}
+
+impl Place {
+    pub fn has(&self, item: &ItemSummary) -> bool {
+        if item.deleted_at.is_some() {
+            return *self == Self::Trash;
+        }
+        match self {
+            Self::All => true,
+            Self::Favorites => item.favorite,
+            Self::Kind(kind) => item.kind == *kind,
+            Self::Folder(id) => item.folder_id.as_ref() == Some(id),
+            Self::Trash => false,
+        }
+    }
+
+    /// Whether the place is still there after a change of the vault.
+    pub fn is_in(&self, index: &Index) -> bool {
+        match self {
+            Self::Folder(id) => index.folders.iter().any(|it| it.id == *id),
+            _ => true,
+        }
+    }
+}
+
+type OnGo = std::rc::Rc<dyn Fn(Place, &mut Window, &mut App)>;
+type OnLock = Box<dyn Fn(&ClickEvent, &mut Window, &mut App)>;
+
+/// The rail. Shows only icons where there is little room.
+pub struct Nav {
+    index: std::sync::Arc<Index>,
+    place: Place,
+    is_narrow: bool,
+    on_go: OnGo,
+    on_lock: OnLock,
+}
+
+impl Nav {
+    pub fn new(
+        index: std::sync::Arc<Index>,
+        place: Place,
+        is_narrow: bool,
+        on_go: impl Fn(Place, &mut Window, &mut App) + 'static,
+        on_lock: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+    ) -> Self {
+        Self {
+            index,
+            place,
+            is_narrow,
+            on_go: std::rc::Rc::new(on_go),
+            on_lock: Box::new(on_lock),
+        }
+    }
+
+    fn entry(
+        &self,
+        id: impl Into<ElementId>,
+        image: &'static str,
+        label: SharedString,
+        is_current: bool,
+        cx: &App,
+    ) -> oriel_ui::gpui::Stateful<oriel_ui::gpui::Div> {
+        let it = palette(cx);
+        let color = if is_current {
+            it.rail_fg
+        } else {
+            it.rail_muted
+        };
+        let is_narrow = self.is_narrow;
+        div()
+            .id(id)
+            .role(Role::Button)
+            .aria_label(label.clone())
+            .aria_selected(is_current)
+            .tab_index(0)
+            .flex()
+            .flex_none()
+            .items_center()
+            .gap(u(space::X3))
+            .h(u(Px(36.0)))
+            .px(u(if is_narrow { space::X2 } else { space::X3 }))
+            .rounded(u(radius::MD))
+            .cursor_pointer()
+            .typeset(&typography::LABEL)
+            .text_color(color)
+            .when(is_current, |this| this.bg(it.rail_active))
+            .when(!is_current, |this| {
+                this.hover(move |this| this.bg(it.rail_active.opacity(0.5)))
+            })
+            .focus_visible(move |this| this.shadow(focus_ring(it.rail_fg, it.rail_base)))
+            .child(icon(image, color))
+            .when(!is_narrow, |this| {
+                this.child(div().flex_1().min_w_0().truncate().child(label.clone()))
+            })
+            .when(is_narrow, |this| this.tooltip(tooltip(label)))
+    }
+
+    fn place(
+        &self,
+        id: impl Into<ElementId>,
+        image: &'static str,
+        label: SharedString,
+        place: Place,
+        cx: &App,
+    ) -> AnyElement {
+        let on_go = self.on_go.clone();
+        self.entry(id, image, label, self.place == place, cx)
+            .on_click(move |_, window, cx| on_go(place.clone(), window, cx))
+            .into_any_element()
+    }
+}
+
+impl Nav {
+    pub fn render(self, cx: &App) -> impl IntoElement + use<> {
+        let it = palette(cx);
+        let mut places = vec![
+            self.place("all", "vault.allItems", t(Text::NavAll), Place::All, cx),
+            self.place(
+                "favorites",
+                "vault.favorites",
+                t(Text::NavFavorites),
+                Place::Favorites,
+                cx,
+            ),
+        ];
+        // Kinds that the user does not have would only be in the way.
+        for (at, (kind, image, label)) in KINDS.into_iter().enumerate() {
+            let place = Place::Kind(kind);
+            if self.place == place || self.index.items.iter().any(|it| place.has(it)) {
+                places.push(self.place(("kind", at), image, t(label), place, cx));
+            }
+        }
+        if !self.index.folders.is_empty() {
+            places.push(
+                div()
+                    .flex_none()
+                    .pt(u(space::X4))
+                    .pb(u(space::X1))
+                    .px(u(space::X3))
+                    .typeset(&typography::CAPTION)
+                    .text_color(it.rail_muted)
+                    .when(!self.is_narrow, |this| this.child(t(Text::NavFolders)))
+                    .into_any_element(),
+            );
+        }
+        for (at, folder) in self.index.folders.iter().enumerate() {
+            let place = Place::Folder(folder.id.clone());
+            let name = folder.name.clone().into();
+            places.push(self.place(("folder", at), "item.folder", name, place, cx));
+        }
+        let trash = self.place("trash", "vault.trash", t(Text::NavTrash), Place::Trash, cx);
+        let lock = self
+            .entry("lock", "action.lock", m(Message::ActionLock), false, cx)
+            .aria_keyshortcuts(keys("L", cx));
+        div()
+            .flex()
+            .flex_col()
+            .flex_none()
+            .h_full()
+            .w(u(Px(if self.is_narrow { 52.0 } else { 208.0 })))
+            .p(u(space::X2))
+            .gap(u(space::X2))
+            .bg(it.rail_base)
+            .child(
+                div()
+                    .flex()
+                    .flex_none()
+                    .items_center()
+                    .gap(u(space::X2))
+                    .px(u(if self.is_narrow { space::X1 } else { space::X2 }))
+                    .py(u(space::X2))
+                    .child(mark(Px(28.0), it.mark_side, it.mark_middle))
+                    .when(!self.is_narrow, |this| {
+                        this.child(
+                            div()
+                                .typeset(&typography::TITLE)
+                                .text_color(it.rail_fg)
+                                .child("Oriel"),
+                        )
+                    }),
+            )
+            .child(
+                div()
+                    .id("places")
+                    .role(Role::Navigation)
+                    .flex()
+                    .flex_col()
+                    .flex_1()
+                    .min_h_0()
+                    .gap(u(Px(2.0)))
+                    .overflow_y_scroll()
+                    .children(places),
+            )
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .flex_none()
+                    .gap(u(Px(2.0)))
+                    .child(trash)
+                    .child(lock.on_click(self.on_lock)),
+            )
+    }
+}

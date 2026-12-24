@@ -44,7 +44,9 @@ pub struct ServiceRuntime<S, E> {
 
 impl<S: Send + Sync + 'static, E: Clone + Send + 'static> ServiceRuntime<S, E> {
     /// Starts the threads, then builds the service on them.
-    pub fn start(build: impl FnOnce(Events<E>) -> S) -> Result<Self, ServiceError> {
+    pub fn start(
+        build: impl FnOnce(Events<E>) -> Result<S, ServiceError>,
+    ) -> Result<Self, ServiceError> {
         let runtime = Builder::new_multi_thread()
             .worker_threads(2)
             .thread_name("oriel-service")
@@ -55,7 +57,7 @@ impl<S: Send + Sync + 'static, E: Clone + Send + 'static> ServiceRuntime<S, E> {
         let events = Events(sender.clone());
         let service = {
             let _guard = runtime.enter();
-            Arc::new(build(events))
+            Arc::new(build(events)?)
         };
         let handle = ServiceHandle {
             service,
