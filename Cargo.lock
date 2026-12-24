@@ -5221,6 +5221,7 @@ dependencies = [
  "gpui-component",
  "gpui_platform",
  "oriel-theme",
+ "url",
 ]
 
 [[package]]

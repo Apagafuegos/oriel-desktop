@@ -4,8 +4,10 @@ use crate::texts::{Message, m};
 
 mod detail;
 pub mod door;
+mod look;
 pub mod nav;
 mod settings;
+pub mod window;
 pub mod workspace;
 
 /// The button that shows what is in a password field, or hides it again.

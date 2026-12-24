@@ -8,7 +8,7 @@ use oriel_ui::gpui::{
 };
 use oriel_ui::{
     Button, ButtonKind, InputEvent, InputState, Px, TextField, Typeset, icon, masked_input, notice,
-    palette, space, typography, u,
+    palette, radius, space, typography, u,
 };
 
 use super::eye;
@@ -255,6 +255,11 @@ impl Render for Settings {
             .w_full()
             .max_w(u(Px(WIDTH)))
             .gap(u(space::X4))
+            .p(u(space::X4))
+            .rounded(u(radius::XL))
+            .border_1()
+            .border_color(it.border_divider)
+            .bg(it.surface_raised)
             .child(
                 div()
                     .flex()

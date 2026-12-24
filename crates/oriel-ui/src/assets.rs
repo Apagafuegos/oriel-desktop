@@ -5,7 +5,7 @@ use gpui::{App, AssetSource, Result, SharedString};
 const SIDES: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32"><path fill="currentColor" d="M2 10 10.3 5v22L2 22zM30 10 21.7 5v22l8.3-5z"/></svg>"#;
 const MIDDLE: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32"><path fill="currentColor" d="M12.2 4.2h7.6v23.6h-7.6z"/></svg>"#;
 
-/// The icons of `oriel-theme` by their names, and the two parts of the logo.
+/// The icons of `oriel-theme` by their names, the two parts of our logo, and those of websites.
 pub struct Assets;
 
 impl AssetSource for Assets {
@@ -15,6 +15,9 @@ impl AssetSource for Assets {
             let svg = oriel_theme::icon(name);
             let fill = |it: &str| it.replacen("fill=\"none\"", "fill=\"currentColor\"", 1);
             return Ok(svg.map(|it| Cow::Owned(fill(it).into_bytes())));
+        }
+        if let Some(logo) = crate::logos::image(path) {
+            return Ok(Some(Cow::Owned(logo.into_bytes())));
         }
         let svg = match path {
             "mark/sides" => Some(SIDES),

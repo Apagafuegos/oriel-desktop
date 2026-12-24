@@ -45,6 +45,8 @@ sudo install -m644 packaging/linux/com.oriel.desktop.policy /usr/share/polkit-1/
 
 Cryptography and the encrypted store come from [oriel-core](https://github.com/Apagafuegos/oriel-core), the look from [oriel-design](https://github.com/Apagafuegos/oriel-design).
 
+The logos of websites come with the app, so that no server learns which sites are in a vault. `crates/oriel-ui/assets/logos.tsv` is the same file as in [oriel-mobile-android](https://github.com/Apagafuegos/oriel-mobile-android), whose `scripts/logos.py` makes it from [Simple Icons](https://simpleicons.org) (CC0).
+
 What to keep in mind when changing something:
 
 - The interface asks the services with a `Request` and never waits for the answer. Nothing blocks its thread.

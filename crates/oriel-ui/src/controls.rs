@@ -68,6 +68,7 @@ pub enum ButtonKind {
 pub struct Button {
     id: ElementId,
     label: SharedString,
+    icon: Option<&'static str>,
     kind: ButtonKind,
     is_wide: bool,
     is_disabled: bool,
@@ -79,11 +80,18 @@ impl Button {
         Self {
             id: id.into(),
             label: label.into(),
+            icon: None,
             kind,
             is_wide: false,
             is_disabled: false,
             on_click: None,
         }
+    }
+    /// Before the label.
+    #[must_use]
+    pub fn icon(mut self, name: &'static str) -> Self {
+        self.icon = Some(name);
+        self
     }
     /// As wide as what it is in.
     #[must_use]
@@ -147,6 +155,15 @@ impl RenderOnce for Button {
                     .focus_visible(move |this| this.shadow(focus_ring(it.focus, it.surface_base)))
                     .when_some(self.on_click, |this, run| this.on_click(run))
             })
+            .gap(u(space::X2))
+            .children(self.icon.map(|name| {
+                let color = match kind {
+                    ButtonKind::Primary => it.primary_fg,
+                    ButtonKind::Secondary => it.text_default,
+                    ButtonKind::Quiet => it.text_brand,
+                };
+                icon(name, color).size(u(Px(18.0)))
+            }))
             .child(self.label)
     }
 }

@@ -3,7 +3,7 @@
 use oriel_services::{Index, ItemKind, ItemSummary};
 use oriel_ui::gpui::prelude::*;
 use oriel_ui::gpui::{AnyElement, App, ClickEvent, ElementId, Role, SharedString, Window, div};
-use oriel_ui::{Px, Typeset, icon, mark, palette, radius, space, tooltip, typography, u};
+use oriel_ui::{Moves, Px, Typeset, icon, mark, palette, radius, space, tooltip, typography, u};
 
 use crate::copying::keys;
 use crate::texts::{Message, Text, m, t};
@@ -18,12 +18,14 @@ pub enum Place {
     Kind(ItemKind),
     /// By its id.
     Folder(String),
+    Tag(String),
     Trash,
     /// Not a place of items.
     Settings,
 }
 
-const FOLDER: &str = "item.folder";
+pub const FOLDER: &str = "item.folder";
+pub const TAG: &str = "vault.tags";
 const KINDS: [(ItemKind, &str, Text); 6] = [
     (ItemKind::Login, "item.login", Text::NavLogin),
     (
@@ -52,6 +54,7 @@ impl Place {
             Self::Favorites => item.favorite,
             Self::Kind(kind) => item.kind == *kind,
             Self::Folder(id) => item.folder_id.as_ref() == Some(id),
+            Self::Tag(tag) => item.tags.contains(tag),
             Self::Trash | Self::Settings => false,
         }
     }
@@ -69,6 +72,7 @@ impl Place {
                 .iter()
                 .find(|it| it.id == *id)
                 .map_or_else(SharedString::default, |it| it.name.clone().into()),
+            Self::Tag(tag) => tag.clone().into(),
             Self::Trash => t(Text::NavTrash),
             Self::Settings => t(Text::AppSettings),
         }
@@ -78,6 +82,7 @@ impl Place {
     pub fn is_in(&self, index: &Index) -> bool {
         match self {
             Self::Folder(id) => index.folders.iter().any(|it| it.id == *id),
+            Self::Tag(_) => index.items.iter().any(|it| self.has(it)),
             _ => true,
         }
     }
@@ -120,6 +125,7 @@ impl Nav {
         id: impl Into<ElementId>,
         image: &'static str,
         label: SharedString,
+        count: Option<usize>,
         is_current: bool,
         cx: &App,
     ) -> oriel_ui::gpui::Stateful<oriel_ui::gpui::Div> {
@@ -130,11 +136,13 @@ impl Nav {
             it.rail_muted
         };
         let is_narrow = self.is_narrow;
+        let entry_label = label.clone();
         div()
             .id(id)
             .role(Role::Button)
             .aria_label(label.clone())
             .aria_selected(is_current)
+            .relative()
             .tab_index(0)
             .flex()
             .flex_none()
@@ -146,7 +154,16 @@ impl Nav {
             .cursor_pointer()
             .typeset(&typography::LABEL)
             .text_color(color)
-            .when(is_current, |this| this.bg(it.rail_active))
+            .when(is_current, |this| {
+                let ground = div().absolute().inset_0().child(
+                    div()
+                        .size_full()
+                        .rounded(u(radius::MD))
+                        .bg(it.rail_active)
+                        .enters("ground", Px(0.0)),
+                );
+                this.child(ground)
+            })
             .when(!is_current, |this| {
                 this.hover(move |this| this.bg(it.rail_active.opacity(0.5)))
             })
@@ -155,16 +172,25 @@ impl Nav {
             // Inside, because the scrolling list would cut off a ring around it.
             .focus_visible(move |this| this.border_color(it.rail_fg))
             .map(|this| {
-                // Without their names, all folders would look the same.
-                if is_narrow && image == FOLDER {
+                // Without their names, all folders and all tags would look the same.
+                if is_narrow && matches!(image, FOLDER | TAG) {
                     let start: String = label.trim().chars().take(2).collect();
-                    this.justify_center().child(start)
+                    this.justify_center().child(div().relative().child(start))
                 } else {
-                    this.child(icon(image, color))
+                    this.child(icon(image, color).relative())
                 }
             })
             .when(!is_narrow, |this| {
-                this.child(div().flex_1().min_w_0().truncate().child(label.clone()))
+                let label = div().relative().flex_1().min_w_0().truncate();
+                this.child(label.child(entry_label))
+                    .children(count.filter(|it| *it > 0).map(|count| {
+                        div()
+                            .relative()
+                            .flex_none()
+                            .typeset(&typography::CAPTION)
+                            .text_color(color.opacity(0.8))
+                            .child(count.to_string())
+                    }))
             })
             .when(is_narrow, |this| this.tooltip(tooltip(label)))
     }
@@ -178,7 +204,8 @@ impl Nav {
         cx: &App,
     ) -> AnyElement {
         let on_go = self.on_go.clone();
-        self.entry(id, image, label, self.place == place, cx)
+        let count = self.index.items.iter().filter(|it| place.has(it)).count();
+        self.entry(id, image, label, Some(count), self.place == place, cx)
             .on_click(move |_, window, cx| on_go(place.clone(), window, cx))
             .into_any_element()
     }
@@ -204,23 +231,35 @@ impl Nav {
                 places.push(self.place(("kind", at), image, t(label), place, cx));
             }
         }
+        let heading = |text: Text| {
+            div()
+                .flex_none()
+                .pt(u(space::X4))
+                .pb(u(space::X1))
+                .px(u(space::X3))
+                .typeset(&typography::CAPTION)
+                .text_color(it.rail_muted)
+                .when(!self.is_narrow, |this| this.child(t(text)))
+                .into_any_element()
+        };
         if !self.index.folders.is_empty() {
-            places.push(
-                div()
-                    .flex_none()
-                    .pt(u(space::X4))
-                    .pb(u(space::X1))
-                    .px(u(space::X3))
-                    .typeset(&typography::CAPTION)
-                    .text_color(it.rail_muted)
-                    .when(!self.is_narrow, |this| this.child(t(Text::NavFolders)))
-                    .into_any_element(),
-            );
+            places.push(heading(Text::NavFolders));
         }
         for (at, folder) in self.index.folders.iter().enumerate() {
             let place = Place::Folder(folder.id.clone());
             let name = folder.name.clone().into();
             places.push(self.place(("folder", at), FOLDER, name, place, cx));
+        }
+        let kept = self.index.items.iter().filter(|it| it.deleted_at.is_none());
+        let mut tags: Vec<_> = kept.flat_map(|it| &it.tags).collect();
+        tags.sort_by_cached_key(|it| (it.to_lowercase(), (*it).clone()));
+        tags.dedup();
+        if !tags.is_empty() {
+            places.push(heading(Text::NavTags));
+        }
+        for (at, tag) in tags.into_iter().enumerate() {
+            let place = Place::Tag(tag.clone());
+            places.push(self.place(("tag", at), TAG, tag.clone().into(), place, cx));
         }
         let trash = self.place("trash", "vault.trash", t(Text::NavTrash), Place::Trash, cx);
         let settings = self.has_settings.then(|| {
@@ -228,7 +267,14 @@ impl Nav {
             self.place("settings", "action.settings", label, Place::Settings, cx)
         });
         let lock = self
-            .entry("lock", "action.lock", m(Message::ActionLock), false, cx)
+            .entry(
+                "lock",
+                "action.lock",
+                m(Message::ActionLock),
+                None,
+                false,
+                cx,
+            )
             .aria_keyshortcuts(keys("L", cx));
         div()
             .flex()
