@@ -7,17 +7,20 @@ use std::time::{Duration, Instant};
 
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
+use oriel_crypto::WrappingKey;
 use oriel_crypto::{
     AccountWrap, ClientLoginStarted, ClientRegistrationStarted, DeviceUnlockRecord,
     ED25519_PUBLIC_KEY_LEN, HybridLoginConfirmed, HybridLoginResponse, HybridRegistrationResponse,
     KdfParams, MasterPassword, OpaqueExportKey, UserHybridKeypair, UserKey,
 };
 use oriel_domain::strength::estimate_strength;
+use oriel_platform::{BiometricError, BiometricVault};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use uuid::Uuid;
 use zeroize::Zeroizing;
 
+use crate::biometrics::{MIN_PIN, Saved, SavedKey, Shortcut};
 use crate::files::Files;
 use crate::net::Net;
 use crate::records::bytes;
@@ -167,12 +170,19 @@ pub struct Accounts {
     files: Files,
     vault: Arc<Vault>,
     tokens: Arc<TokenStore>,
+    biometrics: Arc<dyn BiometricVault>,
     pending: Option<Pending>,
 }
 
 impl Accounts {
-    pub const fn new(files: Files, vault: Arc<Vault>, tokens: Arc<TokenStore>) -> Self {
+    pub const fn new(
+        files: Files,
+        vault: Arc<Vault>,
+        tokens: Arc<TokenStore>,
+        biometrics: Arc<dyn BiometricVault>,
+    ) -> Self {
         Self {
+            biometrics,
             files,
             vault,
             tokens,
@@ -383,7 +393,7 @@ impl Accounts {
             let record =
                 DeviceUnlockRecord::seal(&it.password, it.params, &email, &device_id, &user_key)
                     .map_err(|_| ServiceError::Damaged)?;
-            vault.open(it.epoch, &user_id.to_string(), &user_key, &store)?;
+            vault.open(it.epoch, &user_id.to_string(), &user_key, &store, true)?;
             Ok(STANDARD.encode(record.to_bytes()))
         })
         .await?;
@@ -400,6 +410,7 @@ impl Accounts {
                 unlock_record: Some(record),
             };
             self.files.write(ACCOUNT, &account)?;
+            self.password_entered(user_id)?;
             self.files.remove(ATTEMPTS)
         };
         let stored = store.await;
@@ -453,7 +464,146 @@ impl Accounts {
         let (account, user_key) = self.open_record(password).await?;
         let user_id = account.user_id.to_string();
         let (vault, store) = (self.vault.clone(), self.files.store(&user_id));
-        blocking(move || vault.open(epoch, &user_id, &user_key, &store)).await
+        blocking(move || vault.open(epoch, &user_id, &user_key, &store, true)).await?;
+        self.password_entered(account.user_id)
+    }
+
+    /// The fingerprint works again, but only for the account that it was set up for.
+    fn password_entered(&self, user_id: Uuid) -> Result<(), ServiceError> {
+        let mut saved = Saved::read(&self.files);
+        match &mut saved.key {
+            Some(key) if key.user_id == user_id => key.renew(),
+            Some(_) => return self.turn_off_biometrics(),
+            None => return Ok(()),
+        }
+        saved.write(&self.files)
+    }
+
+    /// The key of the open vault, to encrypt it for the fingerprint. Without `password`, only
+    /// shortly after the user has entered it anyway.
+    pub async fn key_for_biometrics(
+        &self,
+        password: Option<&str>,
+    ) -> Result<(Uuid, UserKey), ServiceError> {
+        if !self.vault.is_open() {
+            return Err(ServiceError::VaultLocked);
+        }
+        if let Some(password) = password {
+            let (account, user_key) = self.open_record(password).await?;
+            return Ok((account.user_id, user_key));
+        }
+        let user_key = self.vault.fresh_key()?;
+        let user_key = user_key.ok_or(ServiceError::ConfirmationNeeded)?;
+        let account = Self::read(&self.files).ok_or(ServiceError::SignInNeeded)?;
+        Ok((account.user_id, user_key))
+    }
+
+    /// `epoch` is from before the system has asked. Nothing is kept if the vault was locked since.
+    pub async fn turn_on_biometrics(
+        &self,
+        epoch: u64,
+        (user_id, user_key): (Uuid, UserKey),
+        with: WrappingKey,
+        id: Uuid,
+        pin: Option<Zeroizing<String>>,
+    ) -> Result<(), ServiceError> {
+        let key = blocking(move || {
+            let pin = pin.as_deref().map(String::as_str);
+            let key = SavedKey::seal(user_id, &user_key, &with, id, pin)?;
+            if key.open(&with, pin)? != user_key {
+                return Err(ServiceError::Damaged);
+            }
+            Ok(key)
+        })
+        .await?;
+        if self.vault.epoch() != epoch || !self.vault.is_open() {
+            return Err(ServiceError::VaultLocked);
+        }
+        // Replaces an older one.
+        self.turn_off_biometrics()?;
+        let mut saved = Saved::read(&self.files);
+        saved.was_offered = true;
+        saved.key = Some(key);
+        saved.write(&self.files)
+    }
+
+    pub fn turn_off_biometrics(&self) -> Result<(), ServiceError> {
+        let mut saved = Saved::read(&self.files);
+        let Some(key) = saved.key.take() else {
+            return Ok(());
+        };
+        saved.write(&self.files)?;
+        // Opens nothing any more. The keyring may have to ask the user, so nobody waits for it.
+        let biometrics = self.biometrics.clone();
+        tokio::spawn(async move { biometrics.remove(&key.id.to_string()).await });
+        Ok(())
+    }
+
+    pub fn decline_biometrics(&self) -> Result<(), ServiceError> {
+        let mut saved = Saved::read(&self.files);
+        saved.was_offered = true;
+        saved.write(&self.files)
+    }
+
+    /// The name of the key that the system has to give back, if it may be asked at all.
+    pub fn biometric_key(files: &Files) -> Result<Uuid, ServiceError> {
+        let account = Self::read(files).filter(|it| !it.is_signed_out());
+        let account = account.ok_or(ServiceError::SignInNeeded)?;
+        let saved = Saved::read(files);
+        match (saved.shortcut(account.user_id), saved.key) {
+            (Shortcut::On { .. }, Some(key)) => Ok(key.id),
+            (Shortcut::Paused, _) => Err(ServiceError::PasswordNeeded),
+            _ => Err(ServiceError::NoBiometrics),
+        }
+    }
+
+    /// Opens the vault with the answer of the system, which was asked for `id`.
+    pub async fn unlock_with_biometrics(
+        &self,
+        epoch: u64,
+        id: Uuid,
+        answer: Result<Zeroizing<Vec<u8>>, BiometricError>,
+        pin: Option<Zeroizing<String>>,
+    ) -> Result<(), ServiceError> {
+        // Things may have changed while the system was asking.
+        if self.vault.is_open() {
+            return Ok(());
+        }
+        if Self::biometric_key(&self.files)? != id {
+            return Err(ServiceError::NoBiometrics);
+        }
+        let mut saved = Saved::read(&self.files);
+        let key = saved.key.as_mut().ok_or(ServiceError::NoBiometrics)?;
+        let answer = match answer {
+            Ok(answer) => answer,
+            Err(error) => {
+                if error == BiometricError::Failed {
+                    key.count_failure();
+                    saved.write(&self.files)?;
+                }
+                return Err(error.into());
+            }
+        };
+        // Counted before the attempt, so that ending the application does not make it free.
+        let has_pin = key.has_pin;
+        if has_pin {
+            key.count_failure();
+            saved.write(&self.files)?;
+        }
+        let with = WrappingKey::try_from_slice(&answer).map_err(|_| ServiceError::NoBiometrics)?;
+        let key = saved.key.clone().ok_or(ServiceError::NoBiometrics)?;
+        let user_id = key.user_id.to_string();
+        let (vault, store) = (self.vault.clone(), self.files.store(&user_id));
+        blocking(move || {
+            let pin = pin.as_deref().map(String::as_str);
+            let user_key = key.open(&with, pin)?;
+            vault.open(epoch, &user_id, &user_key, &store, false)
+        })
+        .await?;
+        if let Some(key) = &mut saved.key {
+            key.forgive();
+        }
+        saved.write(&self.files)
     }
 
     /// Whether this is the master password of the vault, which is already open.
@@ -472,6 +622,7 @@ impl Accounts {
         self.pending = None;
         let has_unsent = self.vault.has_unsent().unwrap_or(true);
         self.vault.lock();
+        self.turn_off_biometrics()?;
         self.tokens.clear().await?;
         if let Some(account) = Self::read(&self.files) {
             let store = self.files.store(&account.user_id.to_string());
@@ -499,6 +650,11 @@ fn device_name() -> String {
         other => other,
     };
     format!("Oriel on {system}")
+}
+
+/// A PIN protects against programs of the same user, who can try many.
+pub fn is_pin_too_short(pin: &str) -> bool {
+    pin.chars().count() < MIN_PIN
 }
 
 #[cfg(test)]

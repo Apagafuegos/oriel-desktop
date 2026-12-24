@@ -1,3 +1,4 @@
+use oriel_platform::BiometricError;
 use oriel_store::StoreError;
 
 /// Why something did not work, as far as the user can do something about it. Never says anything
@@ -35,6 +36,17 @@ pub enum ServiceError {
     /// The item asks for the master password first.
     #[error("confirmation needed")]
     ConfirmationNeeded,
+    /// The system did not recognize the user.
+    #[error("not recognized")]
+    NotRecognized,
+    #[error("cancelled")]
+    Cancelled,
+    /// The system cannot ask for a fingerprint right now, or no longer has the key.
+    #[error("no fingerprint right now")]
+    NoBiometrics,
+    /// Only the master password works now.
+    #[error("password needed")]
+    PasswordNeeded,
     #[error("the item is damaged")]
     Damaged,
     #[error("the file system refused")]
@@ -43,6 +55,16 @@ pub enum ServiceError {
     AlreadyRunning,
     #[error("the application is closing")]
     Stopped,
+}
+
+impl From<BiometricError> for ServiceError {
+    fn from(error: BiometricError) -> Self {
+        match error {
+            BiometricError::Cancelled => Self::Cancelled,
+            BiometricError::Failed => Self::NotRecognized,
+            BiometricError::Unavailable | BiometricError::Gone => Self::NoBiometrics,
+        }
+    }
 }
 
 impl From<StoreError> for ServiceError {

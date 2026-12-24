@@ -1,0 +1,43 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE policyconfig PUBLIC
+ "-//freedesktop//DTD PolicyKit Policy Configuration 1.0//EN"
+ "http://www.freedesktop.org/standards/PolicyKit/1.0/policyconfig.dtd">
+<!-- Belongs in /usr/share/polkit-1/actions. Only the user at the screen is asked, every time. -->
+<policyconfig>
+  <vendor>Oriel</vendor>
+  <vendor_url>https://github.com/Apagafuegos/oriel-desktop</vendor_url>
+
+  <action id="com.oriel.desktop.unlock">
+    <description>Unlock your Oriel vault</description>
+    <description xml:lang="es">Desbloquear tu bóveda de Oriel</description>
+    <description xml:lang="de">Deinen Oriel-Tresor entsperren</description>
+    <description xml:lang="fr">Déverrouiller votre coffre Oriel</description>
+    <description xml:lang="pt">Desbloquear o seu cofre do Oriel</description>
+    <description xml:lang="it">Sblocca la tua cassaforte Oriel</description>
+    <description xml:lang="nl">Je Oriel-kluis ontgrendelen</description>
+    <description xml:lang="pl">Odblokuj swój sejf Oriel</description>
+    <description xml:lang="ru">Разблокировать хранилище Oriel</description>
+    <description xml:lang="ja">Oriel の保管庫のロックを解除します</description>
+    <description xml:lang="zh">解锁你的 Oriel 密码库</description>
+    <description xml:lang="ko">Oriel 보관함 잠금 해제</description>
+    <description xml:lang="tr">Oriel kasanızın kilidini açın</description>
+    <message>Unlock your Oriel vault</message>
+    <message xml:lang="es">Desbloquear tu bóveda de Oriel</message>
+    <message xml:lang="de">Deinen Oriel-Tresor entsperren</message>
+    <message xml:lang="fr">Déverrouiller votre coffre Oriel</message>
+    <message xml:lang="pt">Desbloquear o seu cofre do Oriel</message>
+    <message xml:lang="it">Sblocca la tua cassaforte Oriel</message>
+    <message xml:lang="nl">Je Oriel-kluis ontgrendelen</message>
+    <message xml:lang="pl">Odblokuj swój sejf Oriel</message>
+    <message xml:lang="ru">Разблокировать хранилище Oriel</message>
+    <message xml:lang="ja">Oriel の保管庫のロックを解除します</message>
+    <message xml:lang="zh">解锁你的 Oriel 密码库</message>
+    <message xml:lang="ko">Oriel 보관함 잠금 해제</message>
+    <message xml:lang="tr">Oriel kasanızın kilidini açın</message>
+    <defaults>
+      <allow_any>no</allow_any>
+      <allow_inactive>no</allow_inactive>
+      <allow_active>auth_self</allow_active>
+    </defaults>
+  </action>
+</policyconfig>

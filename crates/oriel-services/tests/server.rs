@@ -8,6 +8,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
+use oriel_platform::Nothing;
 use oriel_services::bridge::{ServiceHandle, ServiceRuntime};
 use oriel_services::requests::{
     Confirm, GetCode, GetDetail, GetIndex, GetState, Lock, Register, Reveal, SecondFactor, SignIn,
@@ -43,7 +44,9 @@ struct Desktop {
 
 impl Desktop {
     fn start(folder: &Path) -> Self {
-        let runtime = ServiceRuntime::start(|events| Service::new(folder, events)).unwrap();
+        let runtime =
+            ServiceRuntime::start(|events| Service::new(folder, Arc::new(Nothing), events))
+                .unwrap();
         Self {
             handle: runtime.handle(),
             _runtime: runtime,

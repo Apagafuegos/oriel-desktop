@@ -6,17 +6,20 @@
 #[path = "../../../oriel-services/tests/support/mod.rs"]
 mod support;
 
+use std::sync::Arc;
 use std::time::Duration;
 
 use oriel_services::Service;
 use oriel_services::bridge::ServiceRuntime;
 use oriel_ui::gpui::{TestAppContext, VisualTestContext};
+use support::finger::Finger;
 use support::{OtherDevice, PASSWORD, Server, id};
 
 use super::*;
 use crate::views::nav::Place;
 
 /// Lets the services work until it is so.
+#[track_caller]
 fn wait(cx: &mut VisualTestContext, mut is_so: impl FnMut(&mut VisualTestContext) -> bool) {
     for _ in 0..1200 {
         cx.run_until_parked();
@@ -55,7 +58,10 @@ fn from_a_new_account_to_a_locked_vault() {
         return;
     };
     let folder = tempfile::tempdir().unwrap();
-    let runtime = ServiceRuntime::start(|events| Service::new(folder.path(), events)).unwrap();
+    let finger = Arc::new(Finger::default());
+    let runtime =
+        ServiceRuntime::start(|events| Service::new(folder.path(), finger.clone(), events))
+            .unwrap();
     let services = runtime.handle();
 
     let mut cx = TestAppContext::single();
@@ -125,4 +131,31 @@ fn from_a_new_account_to_a_locked_vault() {
         it.check(Duration::ZERO, false, cx);
     });
     wait(cx, |cx| is_locked(&shell, cx));
+
+    // The offer leads to the settings, because the user has to know something first.
+    cx.simulate_input(PASSWORD);
+    cx.simulate_keystrokes("enter");
+    wait(cx, |cx| {
+        vault(&shell, cx).is_some_and(|it| it.read_with(cx, |it, _| it.is_offering()))
+    });
+    let open = vault(&shell, cx).unwrap();
+    open.update_in(cx, |it, window, cx| it.accept_offer(window, cx));
+    let settings = open.read_with(cx, |it, _| it.settings()).unwrap();
+    assert_eq!(finger.count(), 0);
+    settings.update_in(cx, |it, window, cx| it.turn_on(window, cx));
+    wait(cx, |_| finger.count() == 1);
+    wait(cx, |cx| !open.read_with(cx, |it, _| it.is_offering()));
+    drop((open, settings));
+
+    cx.simulate_keystrokes(&secondary("l"));
+    wait(cx, |cx| is_locked(&shell, cx));
+    // Nobody is asked right after locking.
+    assert!(is_locked(&shell, cx));
+    let door = shell.read_with(cx, |it, _| match &it.screen {
+        Screen::Door(door) => door.clone(),
+        _ => unreachable!(),
+    });
+    door.update_in(cx, |it, window, cx| it.touch(window, cx));
+    drop(door);
+    wait(cx, |cx| vault(&shell, cx).is_some());
 }

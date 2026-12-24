@@ -3,9 +3,10 @@
 use std::time::Duration;
 
 use oriel_services::requests::{
-    CancelSignIn, Register, SecondFactor, SignIn, Unlock, seconds_until,
+    CancelBiometrics, CancelSignIn, Register, SecondFactor, SignIn, Unlock, UnlockWithBiometrics,
+    seconds_until,
 };
-use oriel_services::{Method, Secret, ServiceError, SignInStep};
+use oriel_services::{Method, Secret, ServiceError, Shortcut, SignInStep};
 use oriel_ui::gpui::prelude::*;
 use oriel_ui::gpui::{
     AnyElement, Context, Entity, Focusable, Role, SharedString, Subscription, Window, div, px,
@@ -28,6 +29,8 @@ enum Step {
     SignIn,
     Register,
     SecondFactor(Method),
+    /// Goes with the fingerprint, if the user wanted one.
+    Pin,
 }
 
 pub struct Door {
@@ -40,6 +43,10 @@ pub struct Door {
     code: Entity<InputState>,
     is_password_shown: bool,
     is_busy: bool,
+    /// Whether the vault opens with a fingerprint, too.
+    shortcut: Shortcut,
+    /// The system asks for the fingerprint. The password works meanwhile.
+    is_asking: bool,
     error: Option<SharedString>,
     /// When the next password is accepted.
     retry_at: Option<i64>,
@@ -53,6 +60,10 @@ pub enum Start {
     Unlock {
         email: String,
         retry_at: Option<i64>,
+        shortcut: Shortcut,
+        /// Asks for the fingerprint at once. Only when the user has just started the app, because
+        /// after locking, the question would come while nobody is there.
+        asks: bool,
     },
     /// With the server and email of the last account, if there was one.
     SignIn(Option<(String, String)>),
@@ -76,6 +87,8 @@ impl Door {
             code: text_input(window, cx),
             is_password_shown: false,
             is_busy: false,
+            shortcut: Shortcut::Off,
+            is_asking: false,
             error,
             retry_at: None,
             visit: 0,
@@ -84,9 +97,17 @@ impl Door {
         let set = |field: &Entity<InputState>, text: String, window: &mut Window, cx: &mut _| {
             field.update(cx, |it, cx| it.set_value(text, window, cx));
         };
+        let mut starts_asking = false;
         match start {
-            Start::Unlock { email, retry_at } => {
+            Start::Unlock {
+                email,
+                retry_at,
+                shortcut,
+                asks,
+            } => {
                 this.step = Step::Unlock;
+                this.shortcut = shortcut;
+                starts_asking = asks && matches!(shortcut, Shortcut::On { .. });
                 set(&this.email, email, window, cx);
                 this.wait_until(retry_at, cx);
             }
@@ -101,6 +122,9 @@ impl Door {
         });
         this.listen(window, cx);
         this.focus_first(window, cx);
+        if starts_asking {
+            this.touch(window, cx);
+        }
         this
     }
 
@@ -121,7 +145,7 @@ impl Door {
             Step::Unlock => vec![password],
             Step::SignIn => vec![server, email, password],
             Step::Register => vec![server, email, password, repeated],
-            Step::SecondFactor(_) => vec![code],
+            Step::SecondFactor(_) | Step::Pin => vec![code],
         }
     }
 
@@ -159,7 +183,11 @@ impl Door {
     fn forget_secrets(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.password = masked_input(window, cx);
         self.repeated = masked_input(window, cx);
-        self.code = text_input(window, cx);
+        self.code = if self.step == Step::Pin {
+            masked_input(window, cx)
+        } else {
+            text_input(window, cx)
+        };
         self.is_password_shown = false;
         self.listen(window, cx);
     }
@@ -169,9 +197,14 @@ impl Door {
             cx.background_spawn(self.services.call(CancelSignIn))
                 .detach();
         }
+        if self.is_asking {
+            cx.background_spawn(self.services.call(CancelBiometrics))
+                .detach();
+        }
         self.step = step;
         self.visit += 1;
         self.is_busy = false;
+        self.is_asking = false;
         self.error = None;
         self.retry_at = None;
         self.forget_secrets(window, cx);
@@ -221,9 +254,66 @@ impl Door {
         (self.step == Step::Register && is_different).then(|| t(Text::AccountMismatch))
     }
 
+    /// Asks for the PIN if there is one, and then lets the system ask for the fingerprint.
+    pub fn touch(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Shortcut::On { has_pin } = self.shortcut else {
+            return;
+        };
+        if self.is_asking || self.is_busy {
+            return;
+        }
+        if has_pin && self.step != Step::Pin {
+            return self.go(Step::Pin, window, cx);
+        }
+        let pin = Secret::new(self.code.read(cx).value().to_string());
+        let pin = has_pin.then_some(pin);
+        let answer = self.services.call(UnlockWithBiometrics { pin });
+        self.is_asking = true;
+        self.error = None;
+        cx.notify();
+        let visit = self.visit;
+        cx.spawn_in(window, async move |this, cx| {
+            let answer = answer.await;
+            let _ = this.update_in(cx, |this, window, cx| {
+                if this.visit != visit {
+                    return;
+                }
+                this.is_asking = false;
+                cx.notify();
+                let error = match answer {
+                    // The shell shows the vault.
+                    Ok(()) => return this.forget_secrets(window, cx),
+                    // Also when the password was faster.
+                    Err(ServiceError::Cancelled) => return,
+                    Err(ServiceError::AuthenticationFailed) => {
+                        this.forget_secrets(window, cx);
+                        this.focus_first(window, cx);
+                        t(Text::BiometricsWrongPin)
+                    }
+                    Err(ServiceError::PasswordNeeded) => {
+                        this.shortcut = Shortcut::Paused;
+                        this.go(Step::Unlock, window, cx);
+                        return;
+                    }
+                    Err(error) => {
+                        if this.step == Step::Pin && error == ServiceError::NoBiometrics {
+                            this.go(Step::Unlock, window, cx);
+                        }
+                        error_text(error)
+                    }
+                };
+                this.error = Some(error);
+            });
+        })
+        .detach();
+    }
+
     fn submit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.is_busy || self.retry_at.is_some() || self.focus_first(window, cx) {
             return;
+        }
+        if self.step == Step::Pin {
+            return self.touch(window, cx);
         }
         self.error = self.problem(cx);
         cx.notify();
@@ -261,6 +351,8 @@ impl Door {
                         })
                         .await
                 }
+                // The fingerprint goes its own way.
+                Step::Pin => Err(ServiceError::Cancelled),
                 Step::SecondFactor(method) => {
                     let done = services.call(SecondFactor { method, code }).await;
                     done.map(|()| SignInStep::Done)
@@ -356,6 +448,11 @@ impl Door {
         };
         match self.step {
             Step::Unlock => vec![self.password_field(cx).into_any_element()],
+            Step::Pin => vec![
+                TextField::new(&self.code, t(Text::BiometricsPin))
+                    .disabled(self.is_asking)
+                    .into_any_element(),
+            ],
             Step::SignIn => account().into(),
             Step::Register => {
                 let mut form = Vec::from(account());
@@ -382,6 +479,7 @@ impl Door {
             Step::Unlock => vec![("other", t(Text::AccountOther), Step::SignIn)],
             Step::SignIn => vec![("register", t(Text::AccountCreate), Step::Register)],
             Step::Register => vec![back],
+            Step::Pin => vec![("password", t(Text::BiometricsUsePassword), Step::Unlock)],
             Step::SecondFactor(method) => {
                 let other = match method {
                     Method::App => (
@@ -415,7 +513,7 @@ impl Render for Door {
         let it = palette(cx);
         let is_wide = window.viewport_size().width >= px(WIDE);
         let title = match self.step {
-            Step::Unlock => m(Message::UnlockTitle),
+            Step::Unlock | Step::Pin => m(Message::UnlockTitle),
             Step::SignIn => t(Text::SetupSignIn),
             Step::Register => t(Text::AccountCreate),
             Step::SecondFactor(_) => t(Text::SetupSecondFactor),
@@ -423,6 +521,8 @@ impl Render for Door {
         let button = match (self.step, self.is_busy) {
             (Step::Unlock, false) => m(Message::UnlockAction),
             (Step::Unlock, true) => t(Text::AppUnlocking),
+            (Step::Pin, _) if self.is_asking => t(Text::BiometricsWaiting),
+            (Step::Pin, _) => t(Text::BiometricsAction),
             (Step::Register, false) => t(Text::AccountCreate),
             (Step::Register, true) => t(Text::AccountWorking),
             (_, false) => t(Text::SetupSignIn),
@@ -436,6 +536,26 @@ impl Render for Door {
         let ways = self.ways().into_iter().map(|(id, label, step)| {
             Button::new(id, label, ButtonKind::Quiet)
                 .on_click(cx.listener(move |this, _, window, cx| this.go(step, window, cx)))
+        });
+        let is_waiting = self.step == Step::Pin && self.is_asking;
+        let has_touch = self.step == Step::Unlock && matches!(self.shortcut, Shortcut::On { .. });
+        let touch = has_touch.then(|| {
+            let label = if self.is_asking {
+                t(Text::BiometricsWaiting)
+            } else {
+                t(Text::BiometricsAction)
+            };
+            Button::new("touch", label, ButtonKind::Secondary)
+                .wide()
+                .disabled(self.is_asking || self.is_busy)
+                .on_click(cx.listener(|this, _, window, cx| this.touch(window, cx)))
+        });
+        let is_paused = self.step == Step::Unlock && self.shortcut == Shortcut::Paused;
+        let paused = is_paused.then(|| {
+            div()
+                .typeset(&typography::CAPTION)
+                .text_color(it.text_muted)
+                .child(t(Text::BiometricsAgain))
         });
         let form = div()
             .id("door")
@@ -460,19 +580,21 @@ impl Render for Door {
                             .typeset(&typography::DISPLAY)
                             .child(title),
                     )
-                    .when(self.step == Step::Unlock, |this| {
+                    .when(matches!(self.step, Step::Unlock | Step::Pin), |this| {
                         let email = self.email.read(cx).value();
                         this.child(div().text_color(it.text_muted).truncate().child(email))
                     }),
             )
             .children(self.form(cx))
+            .children(paused)
             .children(error.map(|it| notice("error", it, cx)))
             .child(
                 Button::new("submit", button, ButtonKind::Primary)
                     .wide()
-                    .disabled(self.is_busy || wait.is_some())
+                    .disabled(self.is_busy || wait.is_some() || is_waiting)
                     .on_click(cx.listener(|this, _, window, cx| this.submit(window, cx))),
             )
+            .children(touch)
             .child(div().flex().flex_col().items_center().children(ways));
         div()
             .flex()

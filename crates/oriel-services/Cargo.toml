@@ -12,6 +12,7 @@ publish.workspace = true
 base64.workspace = true
 oriel-crypto.workspace = true
 oriel-domain.workspace = true
+oriel-platform.workspace = true
 oriel-store.workspace = true
 nucleo.workspace = true
 reqwest.workspace = true

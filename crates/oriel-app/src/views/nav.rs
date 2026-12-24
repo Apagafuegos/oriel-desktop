@@ -19,6 +19,8 @@ pub enum Place {
     /// By its id.
     Folder(String),
     Trash,
+    /// Not a place of items.
+    Settings,
 }
 
 const FOLDER: &str = "item.folder";
@@ -50,7 +52,7 @@ impl Place {
             Self::Favorites => item.favorite,
             Self::Kind(kind) => item.kind == *kind,
             Self::Folder(id) => item.folder_id.as_ref() == Some(id),
-            Self::Trash => false,
+            Self::Trash | Self::Settings => false,
         }
     }
 
@@ -68,6 +70,7 @@ impl Place {
                 .find(|it| it.id == *id)
                 .map_or_else(SharedString::default, |it| it.name.clone().into()),
             Self::Trash => t(Text::NavTrash),
+            Self::Settings => t(Text::AppSettings),
         }
     }
 
@@ -88,6 +91,7 @@ pub struct Nav {
     index: std::sync::Arc<Index>,
     place: Place,
     is_narrow: bool,
+    has_settings: bool,
     on_go: OnGo,
     on_lock: OnLock,
 }
@@ -97,6 +101,7 @@ impl Nav {
         index: std::sync::Arc<Index>,
         place: Place,
         is_narrow: bool,
+        has_settings: bool,
         on_go: impl Fn(Place, &mut Window, &mut App) + 'static,
         on_lock: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
     ) -> Self {
@@ -104,6 +109,7 @@ impl Nav {
             index,
             place,
             is_narrow,
+            has_settings,
             on_go: std::rc::Rc::new(on_go),
             on_lock: Box::new(on_lock),
         }
@@ -217,6 +223,10 @@ impl Nav {
             places.push(self.place(("folder", at), FOLDER, name, place, cx));
         }
         let trash = self.place("trash", "vault.trash", t(Text::NavTrash), Place::Trash, cx);
+        let settings = self.has_settings.then(|| {
+            let label = t(Text::AppSettings);
+            self.place("settings", "action.settings", label, Place::Settings, cx)
+        });
         let lock = self
             .entry("lock", "action.lock", m(Message::ActionLock), false, cx)
             .aria_keyshortcuts(keys("L", cx));
@@ -266,6 +276,7 @@ impl Nav {
                     .flex_none()
                     .gap(u(Px(2.0)))
                     .child(trash)
+                    .children(settings)
                     .child(lock.on_click(self.on_lock)),
             )
     }

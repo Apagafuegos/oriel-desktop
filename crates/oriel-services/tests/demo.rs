@@ -10,6 +10,9 @@
 
 mod support;
 
+use std::sync::Arc;
+
+use oriel_platform::Nothing;
 use oriel_services::bridge::ServiceRuntime;
 use oriel_services::requests::Register;
 use oriel_services::{Secret, Service};
@@ -46,7 +49,9 @@ fn with(mut item: Value, more: Value) -> Value {
 fn demo() {
     let server = Server::start().unwrap();
     let folder = tempfile::tempdir().unwrap();
-    let runtime = ServiceRuntime::start(|events| Service::new(folder.path(), events)).unwrap();
+    let runtime =
+        ServiceRuntime::start(|events| Service::new(folder.path(), Arc::new(Nothing), events))
+            .unwrap();
     let request = Register {
         server: server.url(),
         email: EMAIL.to_owned(),

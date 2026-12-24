@@ -5,6 +5,8 @@
 
 #![allow(dead_code)]
 
+pub mod finger;
+
 use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::path::Path;

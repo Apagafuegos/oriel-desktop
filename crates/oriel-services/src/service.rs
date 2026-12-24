@@ -4,10 +4,12 @@ use std::path::Path;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
+use oriel_platform::{Availability, BiometricVault};
 use serde::de::DeserializeOwned;
 use tokio::sync::Mutex;
 
 use crate::account::{Account, Accounts};
+use crate::biometrics::Shortcut;
 use crate::bridge::Events;
 use crate::files::Files;
 use crate::net::{Net, NetError};
@@ -46,6 +48,7 @@ pub enum AccountState {
         server: String,
         email: String,
         retry_at: Option<i64>,
+        shortcut: Shortcut,
     },
     /// With `needs_sign_in`, the server no longer accepts this device until the user signs in.
     Unlocked {
@@ -55,11 +58,27 @@ pub enum AccountState {
     },
 }
 
+/// What the user can decide about the fingerprint.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct BiometricSetup {
+    pub availability: Availability,
+    pub shortcut: Shortcut,
+    /// The user has not said yet whether they want it, and could turn it on right now.
+    pub is_offered: bool,
+    /// Turning it on needs the master password.
+    pub needs_password: bool,
+    /// Other programs of the user could get at the key, too. The user has to know that before.
+    pub is_weak: bool,
+}
+
 pub struct Service {
     files: Files,
     vault: Arc<Vault>,
     tokens: Arc<TokenStore>,
     accounts: Mutex<Accounts>,
+    biometrics: Arc<dyn BiometricVault>,
+    /// The system shows one question at a time.
+    asking: Mutex<()>,
     /// One at a time, so that two cannot pull the same pages.
     syncing: Mutex<()>,
     is_online: AtomicBool,
@@ -68,12 +87,23 @@ pub struct Service {
 
 impl Service {
     /// `folder` is created if needed. Nothing else may use it.
-    pub fn new(folder: &Path, events: Events<Event>) -> Result<Self, ServiceError> {
+    pub fn new(
+        folder: &Path,
+        biometrics: Arc<dyn BiometricVault>,
+        events: Events<Event>,
+    ) -> Result<Self, ServiceError> {
         let files = Files::open(folder)?;
         let vault = Arc::new(Vault::default());
         let tokens = Arc::new(TokenStore::new(files.clone(), vault.clone()));
         Ok(Self {
-            accounts: Mutex::new(Accounts::new(files.clone(), vault.clone(), tokens.clone())),
+            accounts: Mutex::new(Accounts::new(
+                files.clone(),
+                vault.clone(),
+                tokens.clone(),
+                biometrics.clone(),
+            )),
+            biometrics,
+            asking: Mutex::new(()),
             files,
             vault,
             tokens,
@@ -162,9 +192,16 @@ impl Service {
 /// What the interface can ask for. The answers hold no secrets, except for those of
 /// [`Reveal`](requests::Reveal) and [`GetCode`](requests::GetCode).
 pub mod requests {
-    use super::{AccountState, Accounts, Arc, Event, LockReason, Service, ServiceError, now_ms};
+    use oriel_crypto::WrappingKey;
+    use uuid::Uuid;
+
+    use super::{
+        AccountState, Accounts, Arc, Availability, BiometricSetup, Event, LockReason, Service,
+        ServiceError, Shortcut, now_ms,
+    };
     use crate::Secret;
-    use crate::account::{Method, SignInStep};
+    use crate::account::{Method, SignInStep, is_pin_too_short};
+    use crate::biometrics::Saved;
     use crate::bridge::Request;
     use crate::detail::ItemDetail;
     use crate::vault::{Code, Index};
@@ -191,6 +228,7 @@ pub mod requests {
                     server,
                     email,
                     retry_at: Accounts::retry_at(&it.files),
+                    shortcut: Saved::read(&it.files).shortcut(account.user_id),
                 }
             })
         }
@@ -269,8 +307,122 @@ pub mod requests {
         type Reply = ();
         async fn run(self, it: Arc<Service>) -> Result<(), ServiceError> {
             it.accounts.lock().await.unlock(&self.password).await?;
+            it.biometrics.cancel().await;
             it.events.emit(Event::Unlocked);
             Ok(())
+        }
+    }
+
+    /// Opens the vault after the system has recognized the user. It shows its own window
+    /// meanwhile. The master password works at the same time.
+    pub struct UnlockWithBiometrics {
+        pub pin: Option<Secret>,
+    }
+    impl Request<Service> for UnlockWithBiometrics {
+        type Reply = ();
+        async fn run(self, it: Arc<Service>) -> Result<(), ServiceError> {
+            let _turn = it.asking.try_lock().map_err(|_| ServiceError::Cancelled)?;
+            let epoch = it.vault.epoch();
+            let id = Accounts::biometric_key(&it.files)?;
+            let answer = it.biometrics.release(&id.to_string()).await;
+            let accounts = it.accounts.lock().await;
+            let was_open = it.vault.is_open();
+            let result = accounts
+                .unlock_with_biometrics(epoch, id, answer, self.pin)
+                .await;
+            if result.is_err() {
+                // That may have been the last attempt.
+                Accounts::biometric_key(&it.files)?;
+            }
+            result?;
+            if !was_open {
+                it.events.emit(Event::Unlocked);
+            }
+            Ok(())
+        }
+    }
+
+    /// Closes the window of the system.
+    pub struct CancelBiometrics;
+    impl Request<Service> for CancelBiometrics {
+        type Reply = ();
+        async fn run(self, it: Arc<Service>) -> Result<(), ServiceError> {
+            it.biometrics.cancel().await;
+            Ok(())
+        }
+    }
+
+    pub struct GetBiometrics;
+    impl Request<Service> for GetBiometrics {
+        type Reply = BiometricSetup;
+        async fn run(self, it: Arc<Service>) -> Result<BiometricSetup, ServiceError> {
+            let account = it.account()?;
+            let availability = it.biometrics.availability().await;
+            let saved = Saved::read(&it.files);
+            let shortcut = saved.shortcut(account.user_id);
+            let needs_password = it.vault.fresh_key()?.is_none();
+            Ok(BiometricSetup {
+                availability,
+                shortcut,
+                is_offered: availability == Availability::Ready
+                    && shortcut == Shortcut::Off
+                    && !saved.was_offered
+                    && !needs_password,
+                needs_password,
+                is_weak: it.biometrics.is_weak(),
+            })
+        }
+    }
+
+    /// Lets the system ask for the user once, and from then on opens the vault that way too.
+    /// Fails with [`ServiceError::ConfirmationNeeded`] if it needs the master password.
+    pub struct TurnOnBiometrics {
+        pub password: Option<Secret>,
+        pub pin: Option<Secret>,
+    }
+    impl Request<Service> for TurnOnBiometrics {
+        type Reply = ();
+        async fn run(self, it: Arc<Service>) -> Result<(), ServiceError> {
+            if self.pin.as_ref().is_some_and(|it| is_pin_too_short(it)) {
+                return Err(ServiceError::WeakPassword);
+            }
+            let _turn = it.asking.try_lock().map_err(|_| ServiceError::Cancelled)?;
+            let epoch = it.vault.epoch();
+            let password = self.password.as_ref().map(|it| it.as_str());
+            let key = it
+                .accounts
+                .lock()
+                .await
+                .key_for_biometrics(password)
+                .await?;
+            let with = WrappingKey::random().map_err(|_| ServiceError::Damaged)?;
+            let id = Uuid::new_v4();
+            it.biometrics.store(&id.to_string(), with.expose()).await?;
+            let accounts = it.accounts.lock().await;
+            let result = accounts
+                .turn_on_biometrics(epoch, key, with, id, self.pin)
+                .await;
+            if result.is_err() {
+                let _ = it.biometrics.remove(&id.to_string()).await;
+            }
+            result
+        }
+    }
+
+    pub struct TurnOffBiometrics;
+    impl Request<Service> for TurnOffBiometrics {
+        type Reply = ();
+        async fn run(self, it: Arc<Service>) -> Result<(), ServiceError> {
+            it.accounts.lock().await.turn_off_biometrics()
+        }
+    }
+
+    /// Never offers it again.
+    pub struct DeclineBiometrics;
+    impl Request<Service> for DeclineBiometrics {
+        type Reply = ();
+        async fn run(self, it: Arc<Service>) -> Result<(), ServiceError> {
+            it.accounts.lock().await.decline_biometrics()
         }
     }
 

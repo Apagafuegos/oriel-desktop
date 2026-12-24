@@ -5099,7 +5099,9 @@ dependencies = [
  "oriel-ui",
  "serde_json",
  "tempfile",
+ "tokio",
  "uuid",
+ "zeroize",
 ]
 
 [[package]]
@@ -5162,8 +5164,11 @@ version = "0.1.0"
 dependencies = [
  "arboard",
  "dirs",
+ "oo7",
  "rustix",
  "thiserror 2.0.24",
+ "tokio",
+ "zbus 6.8.0",
  "zeroize",
 ]
 
@@ -5175,6 +5180,7 @@ dependencies = [
  "nucleo",
  "oriel-crypto",
  "oriel-domain",
+ "oriel-platform",
  "oriel-store",
  "reqwest",
  "serde",

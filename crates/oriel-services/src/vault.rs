@@ -54,6 +54,9 @@ struct Open {
     store: VaultStore,
     /// When the user has entered the master password for an item.
     confirmed: HashMap<String, Instant>,
+    /// Right after the master password, the user can turn on the fingerprint without entering it
+    /// again. Until [`CONFIRMED_FOR`] has passed.
+    fresh_key: Option<(UserKey, Instant)>,
 }
 
 #[derive(Default)]
@@ -73,10 +76,11 @@ impl Vault {
         &self,
         run: impl FnOnce(&mut Open) -> Result<R, ServiceError>,
     ) -> Result<R, ServiceError> {
-        run(self
-            .guard()
-            .as_deref_mut()
-            .ok_or(ServiceError::VaultLocked)?)
+        let mut guard = self.guard();
+        let open = guard.as_deref_mut().ok_or(ServiceError::VaultLocked)?;
+        // Every synchronization comes through here, so the key does not stay much longer.
+        open.fresh_key.take_if(|it| it.1.elapsed() >= CONFIRMED_FOR);
+        run(open)
     }
 
     pub fn epoch(&self) -> u64 {
@@ -88,13 +92,14 @@ impl Vault {
     }
 
     /// `epoch` is from before the password was checked. If the vault was locked since then, it
-    /// stays locked.
+    /// stays locked. `by_password` is false after a fingerprint.
     pub fn open(
         &self,
         epoch: u64,
         user_id: &str,
         user_key: &UserKey,
         store: &Path,
+        by_password: bool,
     ) -> Result<(), ServiceError> {
         let opened = Box::new(Open {
             user_id: user_id.to_owned(),
@@ -103,6 +108,10 @@ impl Vault {
                 .map_err(|_| ServiceError::Damaged)?,
             store: VaultStore::open(store, user_key)?,
             confirmed: HashMap::new(),
+            fresh_key: by_password
+                .then(|| copy_of(user_key))
+                .transpose()?
+                .map(|it| (it, Instant::now())),
         });
         let mut guard = self.guard();
         if self.epoch() != epoch {
@@ -110,6 +119,11 @@ impl Vault {
         }
         *guard = Some(opened);
         Ok(())
+    }
+
+    /// The key itself, shortly after the master password. `None` later.
+    pub fn fresh_key(&self) -> Result<Option<UserKey>, ServiceError> {
+        self.with(|it| it.fresh_key.as_ref().map(|it| copy_of(&it.0)).transpose())
     }
 
     /// Closes the store and erases the keys. Returns whether the vault was open.
@@ -311,6 +325,10 @@ impl Open {
             name,
         })
     }
+}
+
+fn copy_of(key: &UserKey) -> Result<UserKey, ServiceError> {
+    UserKey::try_from_slice(key.expose()).map_err(|_| ServiceError::Damaged)
 }
 
 /// What the owner called an SSH key, such as `jane@laptop`, or else its type. Nobody knows a key by

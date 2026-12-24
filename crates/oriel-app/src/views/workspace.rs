@@ -3,8 +3,8 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use oriel_services::requests::GetIndex;
-use oriel_services::{Index, ItemSummary, Search, ServiceError};
+use oriel_services::requests::{DeclineBiometrics, GetBiometrics, GetIndex, TurnOnBiometrics};
+use oriel_services::{Availability, BiometricSetup, Index, ItemSummary, Search, ServiceError};
 use oriel_ui::gpui::prelude::*;
 use oriel_ui::gpui::{
     AnyElement, Context, Entity, EventEmitter, FocusHandle, Role, ScrollStrategy, SharedString,
@@ -17,6 +17,7 @@ use oriel_ui::{
 
 use super::detail::{Detail, DetailEvent};
 use super::nav::{NARROW_RAIL, Nav, Place, RAIL, icon_of};
+use super::settings::{Changed, Settings};
 use crate::Services;
 use crate::copying::{Copying, Told};
 use crate::texts::{Message, Text, count, error_text, m, t};
@@ -59,6 +60,9 @@ pub struct Workspace {
     is_online: bool,
     needs_sign_in: bool,
     told: Option<(SharedString, Task<()>)>,
+    /// `None` until the services have answered.
+    setup: Option<BiometricSetup>,
+    settings: Option<Entity<Settings>>,
 }
 
 impl Workspace {
@@ -115,8 +119,11 @@ impl Workspace {
             is_online: true,
             needs_sign_in,
             told: None,
+            setup: None,
+            settings: None,
         };
         this.load(window, cx);
+        this.load_setup(cx);
         this
     }
 
@@ -135,6 +142,104 @@ impl Workspace {
         });
         self.told = Some((text, hide));
         cx.notify();
+    }
+
+    /// Asks what the user can decide about the fingerprint.
+    fn load_setup(&mut self, cx: &mut Context<Self>) {
+        let setup = self.services.call(GetBiometrics);
+        cx.spawn(async move |this, cx| {
+            let Ok(setup) = setup.await else { return };
+            let _ = this.update(cx, |this, cx| {
+                this.setup = Some(setup);
+                if let Some(settings) = &this.settings {
+                    settings.update(cx, |it, cx| it.set_setup(setup, cx));
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// The answer to the offer. Where the user has to know something before, the settings say it.
+    pub fn accept_offer(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(setup) = &mut self.setup else { return };
+        if setup.is_weak {
+            return self.go(Place::Settings, window, cx);
+        }
+        setup.is_offered = false;
+        cx.notify();
+        let answer = self.services.call(TurnOnBiometrics {
+            password: None,
+            pin: None,
+        });
+        cx.spawn(async move |this, cx| {
+            let answer = answer.await;
+            let _ = this.update(cx, |this, cx| {
+                match answer {
+                    Ok(()) | Err(ServiceError::Cancelled) => {}
+                    Err(error) => this.tell(error_text(error), cx),
+                }
+                this.load_setup(cx);
+            });
+        })
+        .detach();
+    }
+
+    fn decline_offer(&mut self, cx: &mut Context<Self>) {
+        if let Some(setup) = &mut self.setup {
+            setup.is_offered = false;
+        }
+        let answer = self.services.call(DeclineBiometrics);
+        cx.background_spawn(answer).detach();
+        cx.notify();
+    }
+
+    fn offer(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        self.setup.filter(|it| it.is_offered)?;
+        let it = palette(cx);
+        let offer = div()
+            .id("offer")
+            .role(Role::Group)
+            .flex()
+            .flex_col()
+            .flex_none()
+            .gap(u(space::X3))
+            .m(u(space::X3))
+            .p(u(space::X4))
+            .rounded(u(radius::LG))
+            .border_1()
+            .border_color(it.border_divider)
+            .bg(it.surface_raised)
+            .child(
+                div()
+                    .flex()
+                    .gap(u(space::X3))
+                    .child(icon("action.biometricFingerprint", it.text_muted))
+                    .child(
+                        div()
+                            .typeset(&typography::BODY_STRONG)
+                            .flex_1()
+                            .min_w_0()
+                            .child(t(Text::BiometricsOffer)),
+                    ),
+            )
+            .child(
+                div()
+                    .flex()
+                    .flex_wrap()
+                    .gap(u(space::X2))
+                    .child(
+                        Button::new("accept", t(Text::BiometricsTurnOn), ButtonKind::Primary)
+                            .on_click(
+                                cx.listener(|this, _, window, cx| this.accept_offer(window, cx)),
+                            ),
+                    )
+                    .child(
+                        Button::new("decline", t(Text::BiometricsNotNow), ButtonKind::Quiet)
+                            .on_click(cx.listener(|this, _, _, cx| this.decline_offer(cx))),
+                    ),
+            );
+        Some(offer.into_any_element())
     }
 
     /// Reads the vault again.
@@ -229,6 +334,20 @@ impl Workspace {
     }
 
     pub fn go(&mut self, place: Place, window: &mut Window, cx: &mut Context<Self>) {
+        self.settings = None;
+        if place == Place::Settings
+            && let Some(setup) = self.setup
+        {
+            let services = self.services.clone();
+            let settings = cx.new(|cx| Settings::new(services, setup, window, cx));
+            cx.subscribe(&settings, |this, _, _: &Changed, cx| this.load_setup(cx))
+                .detach();
+            self.settings = Some(settings);
+            // Otherwise the hidden search would keep the focus, and no shortcut would work.
+            window.focus(&self.focus, cx);
+            // Something may have changed since, such as the fingers that the computer knows.
+            self.load_setup(cx);
+        }
         self.place = place;
         self.selected = None;
         self.query.update(cx, |it, cx| it.set_value("", window, cx));
@@ -236,6 +355,9 @@ impl Workspace {
     }
 
     fn go_back(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.settings.is_some() {
+            self.go(Place::All, window, cx);
+        }
         if self.is_item_open {
             self.is_item_open = false;
         } else {
@@ -247,6 +369,15 @@ impl Workspace {
     }
 
     #[cfg(test)]
+    pub fn is_offering(&self) -> bool {
+        self.setup.is_some_and(|it| it.is_offered)
+    }
+    #[cfg(test)]
+    pub fn settings(&self) -> Option<Entity<Settings>> {
+        self.settings.clone()
+    }
+
+    #[cfg(test)]
     pub fn shown(&self) -> Vec<String> {
         let rows = self.rows.iter();
         rows.map(|it| self.index.items[*it].name.clone()).collect()
@@ -254,8 +385,9 @@ impl Workspace {
 
     /// Puts the focus where the keys for the list work.
     fn rest(&self, window: &mut Window, cx: &mut Context<Self>) {
-        // In a narrow window, the list may not be there.
-        let is_list_shown = !self.is_item_open || window.viewport_size().width >= px(TWO_PANES);
+        // The list may not be there, as in a narrow window.
+        let is_list_shown = self.settings.is_none()
+            && (!self.is_item_open || window.viewport_size().width >= px(TWO_PANES));
         let place = if is_list_shown {
             &self.list_focus
         } else {
@@ -454,6 +586,8 @@ impl Render for Workspace {
             self.index.clone(),
             self.place.clone(),
             is_narrow,
+            self.setup
+                .is_some_and(|it| it.availability != Availability::Unsupported),
             move |place, window, cx| {
                 let _ = this.update(cx, |this, cx| this.go(place, window, cx));
             },
@@ -505,6 +639,7 @@ impl Render for Workspace {
             )
             .child(self.list(cx))
             .children(states)
+            .children(self.offer(cx))
             .when(!is_detail_shown, |this| this.children(self.message(cx)));
         let detail = div()
             .relative()
@@ -536,6 +671,9 @@ impl Render for Workspace {
             .flex()
             .size_full()
             .on_action(cx.listener(|this, _: &FocusSearch, window, cx| {
+                if this.settings.is_some() {
+                    this.go(Place::All, window, cx);
+                }
                 this.is_item_open = false;
                 this.query.update(cx, |it, cx| it.focus(window, cx));
                 cx.notify();
@@ -562,7 +700,13 @@ impl Render for Workspace {
                 cx.listener(|this, _: &CopyCode, window, cx| this.copy(&["totp"], window, cx)),
             )
             .child(nav)
-            .when(has_two_panes || !self.is_item_open, |this| this.child(list))
-            .when(is_detail_shown, |this| this.child(detail))
+            .map(|this| match &self.settings {
+                Some(settings) => {
+                    this.child(div().flex_1().min_w_0().h_full().child(settings.clone()))
+                }
+                None => this
+                    .when(has_two_panes || !self.is_item_open, |this| this.child(list))
+                    .when(is_detail_shown, |this| this.child(detail)),
+            })
     }
 }

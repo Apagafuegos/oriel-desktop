@@ -26,7 +26,9 @@ impl App {
             let problem = Err(error_text(ServiceError::Storage));
             return Self { services: problem };
         };
-        let services = ServiceRuntime::start(|events| Service::new(&folder, events));
+        let services = ServiceRuntime::start(|events| {
+            Service::new(&folder, oriel_platform::biometrics(), events)
+        });
         let services = services.map_err(|error| match error {
             ServiceError::Storage => t(Text::AppFolder)
                 .replace("{folder}", &folder.display().to_string())

@@ -32,6 +32,8 @@ pub struct Shell {
     services: Option<Services>,
     copying: Option<Entity<Copying>>,
     screen: Screen,
+    /// The app was just started, so the user is there.
+    is_new: bool,
     /// When the user last did something here.
     active_at: Instant,
 }
@@ -51,6 +53,7 @@ impl Shell {
                 return Self {
                     services: None,
                     copying: None,
+                    is_new: false,
                     screen: Screen::Broken(problem),
                     active_at: Instant::now(),
                 };
@@ -73,6 +76,7 @@ impl Shell {
             services: Some(services),
             copying: Some(copying),
             screen: Screen::Empty,
+            is_new: true,
             active_at: Instant::now(),
         };
         this.watch(cx);
@@ -201,6 +205,7 @@ impl Shell {
             let _ = this.update_in(cx, |this, window, cx| {
                 let start = match state {
                     Ok(AccountState::Unlocked { needs_sign_in, .. }) => {
+                        this.is_new = false;
                         let vault = cx
                             .new(|cx| Workspace::new(services, copying, needs_sign_in, window, cx));
                         cx.subscribe_in(&vault, window, |this, _, _: &SignInAgain, window, cx| {
@@ -211,8 +216,16 @@ impl Shell {
                         return cx.notify();
                     }
                     Ok(AccountState::Locked {
-                        email, retry_at, ..
-                    }) => Start::Unlock { email, retry_at },
+                        email,
+                        retry_at,
+                        shortcut,
+                        ..
+                    }) => Start::Unlock {
+                        email,
+                        retry_at,
+                        shortcut,
+                        asks: std::mem::take(&mut this.is_new),
+                    },
                     Ok(AccountState::SignedOut(last)) => Start::SignIn(last),
                     Err(error) => {
                         this.screen = Screen::Broken(error_text(error));

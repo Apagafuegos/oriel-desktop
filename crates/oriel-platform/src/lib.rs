@@ -1,11 +1,13 @@
 //! What differs between Linux, macOS and Windows.
 
+mod biometrics;
 mod clipboard;
 mod hardening;
 mod language;
 
 use std::path::PathBuf;
 
+pub use biometrics::{Answer, Availability, BiometricError, BiometricVault, Nothing, biometrics};
 pub use clipboard::{Cleared, Clipboard, ClipboardError};
 pub use hardening::harden;
 pub use language::language;
