@@ -29,7 +29,7 @@ pub enum Place {
 
 pub const FOLDER: &str = "item.folder";
 pub const TAG: &str = "vault.tags";
-const KINDS: [(ItemKind, &str, Text); 6] = [
+pub const KINDS: [(ItemKind, &str, Text); 6] = [
     (ItemKind::Login, "item.login", Text::NavLogin),
     (
         ItemKind::PaymentCard,
@@ -45,6 +45,19 @@ const KINDS: [(ItemKind, &str, Text); 6] = [
 pub fn icon_of(kind: &ItemKind) -> &'static str {
     let known = KINDS.iter().find(|it| it.0 == *kind);
     known.map_or("item.customField", |it| it.1)
+}
+
+/// What one item of a kind is called.
+pub fn type_name(kind: &ItemKind) -> SharedString {
+    m(match kind {
+        ItemKind::Login => Message::ItemTypeLogin,
+        ItemKind::PaymentCard => Message::ItemTypePaymentCard,
+        ItemKind::Identity => Message::ItemTypeIdentity,
+        ItemKind::SecureNote => Message::ItemTypeSecureNote,
+        ItemKind::SshKey => Message::ItemTypeSshKey,
+        ItemKind::ApiKey => Message::ItemTypeApiKey,
+        ItemKind::Other(_) => Message::ItemTypeCustomField,
+    })
 }
 
 impl Place {

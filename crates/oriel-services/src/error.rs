@@ -1,5 +1,5 @@
+use oriel_client::{SyncError, VaultError};
 use oriel_platform::BiometricError;
-use oriel_store::StoreError;
 
 /// Why something did not work, as far as the user can do something about it. Never says anything
 /// about the content of the vault.
@@ -67,11 +67,25 @@ impl From<BiometricError> for ServiceError {
     }
 }
 
-impl From<StoreError> for ServiceError {
-    fn from(error: StoreError) -> Self {
+impl From<VaultError> for ServiceError {
+    fn from(error: VaultError) -> Self {
         match error {
-            StoreError::StoreLocked => Self::VaultLocked,
-            _ => Self::Storage,
+            VaultError::NotFound => Self::NotFound,
+            VaultError::ConfirmationNeeded => Self::ConfirmationNeeded,
+            VaultError::Malformed | VaultError::Passkey => Self::Damaged,
+            VaultError::Storage => Self::Storage,
+        }
+    }
+}
+
+impl From<SyncError> for ServiceError {
+    fn from(error: SyncError) -> Self {
+        match error {
+            SyncError::Vault(error) => error.into(),
+            SyncError::Server(0) => Self::Offline,
+            SyncError::Server(401) => Self::AuthenticationFailed,
+            SyncError::Server(429) => Self::TooManyAttempts { retry_at: None },
+            SyncError::Server(_) => Self::Server,
         }
     }
 }

@@ -14,7 +14,6 @@ pub struct ItemDetail {
     pub name: String,
     pub folder_id: Option<String>,
     pub favorite: bool,
-    pub is_deleted: bool,
     pub updated_at: UnixMillis,
     /// The item asks for the master password before it gives away a secret.
     pub needs_confirmation: bool,
@@ -209,7 +208,7 @@ fn add_identity<'a>(it: &mut Entries<'a>, identity: &'a Identity) {
 }
 
 impl ItemDetail {
-    pub(crate) fn new(id: &str, item: &VaultItem, is_deleted: bool, is_confirmed: bool) -> Self {
+    pub(crate) fn new(id: &str, item: &VaultItem, is_confirmed: bool) -> Self {
         let fields = entries(item)
             .into_iter()
             .map(|it| Field {
@@ -231,7 +230,6 @@ impl ItemDetail {
             name: item.name.clone(),
             folder_id: item.folder_id.clone(),
             favorite: item.favorite,
-            is_deleted,
             updated_at: item.updated_at,
             needs_confirmation: item.reprompt && !is_confirmed,
             fields,
@@ -285,7 +283,7 @@ mod tests {
                 "uris": [{ "uri": "https://example.com" }],
             } },
         }));
-        let detail = ItemDetail::new("1", &item, false, false);
+        let detail = ItemDetail::new("1", &item, false);
         let ids: Vec<_> = detail.fields.iter().map(|it| it.id.as_str()).collect();
         assert_eq!(
             ids,
@@ -326,7 +324,7 @@ mod tests {
             serde_json::json!({ "ssh_key": { "algorithm": "ed25519", "private_key": "SECRET", "passphrase": "SECRET", "public_key": "p", "fingerprint": "f" } }),
         ] {
             let item = item(serde_json::json!({ "data": data }));
-            let detail = ItemDetail::new("1", &item, false, true);
+            let detail = ItemDetail::new("1", &item, true);
             assert!(!detail.fields.is_empty());
             for field in &detail.fields {
                 let is_secret = value(&item, &field.id).unwrap().text == "SECRET";

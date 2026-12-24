@@ -31,6 +31,7 @@ sudo install -m644 packaging/linux/com.oriel.desktop.policy /usr/share/polkit-1/
 | `Ctrl+F` | Search |
 | `↑` `↓` `Enter` | Choose and open an item, also while typing in the search |
 | `Ctrl+U` `Ctrl+P` `Ctrl+T` | Copy the user name, the password, the one-time code |
+| `Ctrl+N` `Ctrl+E` `Ctrl+S` | Add an item, edit the one that is open, save it |
 | `Ctrl+L` | Lock |
 | `Esc` | Go back, or clear the search |
 

@@ -5,6 +5,7 @@
 mod assets;
 mod controls;
 mod field;
+mod form;
 pub mod keymap;
 mod logos;
 pub mod motion;
@@ -14,9 +15,10 @@ mod tile;
 
 pub use controls::{Button, ButtonKind, IconButton, focus_ring, icon, mark, notice, tooltip};
 pub use field::{TextField, masked_input, text_input};
+pub use form::{Checkbox, Choices, TextArea, text_area};
 pub use gpui;
 pub use gpui_component::Root;
-pub use gpui_component::input::{InputEvent, InputState};
+pub use gpui_component::input::{InputEvent, InputState, TextareaState};
 pub use gpui_component::scroll::Scrollbar;
 pub use logos::{Logo, host_of};
 pub use motion::Moves;

@@ -14,7 +14,10 @@ actions!(
         SelectNext,
         SelectPrevious,
         OpenItem,
-        GoBack
+        GoBack,
+        NewItem,
+        EditItem,
+        SaveItem
     ]
 );
 
@@ -29,9 +32,12 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new(either("cmd-l", "ctrl-l"), LockVault, None),
         KeyBinding::new(either("cmd-f", "ctrl-f"), FocusSearch, here),
         KeyBinding::new("escape", GoBack, here),
+        KeyBinding::new(either("cmd-n", "ctrl-n"), NewItem, here),
+        KeyBinding::new(either("cmd-s", "ctrl-s"), SaveItem, here),
     ];
     for context in [here, search] {
         keys.extend([
+            KeyBinding::new(either("cmd-e", "ctrl-e"), EditItem, context),
             KeyBinding::new(either("cmd-u", "ctrl-u"), CopyUsername, context),
             KeyBinding::new(either("cmd-p", "ctrl-p"), CopyPassword, context),
             KeyBinding::new(either("cmd-t", "ctrl-t"), CopyCode, context),

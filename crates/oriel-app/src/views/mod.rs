@@ -4,6 +4,7 @@ use crate::texts::{Message, m};
 
 mod detail;
 pub mod door;
+mod form;
 mod look;
 pub mod nav;
 mod settings;

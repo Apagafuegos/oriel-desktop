@@ -61,6 +61,8 @@ pub enum ButtonKind {
     Secondary,
     /// Looks like a link.
     Quiet,
+    /// Takes something away.
+    Danger,
 }
 
 /// A button with text.
@@ -139,6 +141,10 @@ impl RenderOnce for Button {
                     .border_color(it.border_control)
                     .text_color(it.text_default),
                 ButtonKind::Quiet => this.text_color(it.text_brand),
+                ButtonKind::Danger => this
+                    .bg(it.surface_raised)
+                    .border_color(it.danger)
+                    .text_color(it.danger),
             })
             .when(self.is_disabled, |this| this.opacity(0.6))
             .when(!self.is_disabled, |this| {
@@ -161,6 +167,7 @@ impl RenderOnce for Button {
                     ButtonKind::Primary => it.primary_fg,
                     ButtonKind::Secondary => it.text_default,
                     ButtonKind::Quiet => it.text_brand,
+                    ButtonKind::Danger => it.danger,
                 };
                 icon(name, color).size(u(Px(18.0)))
             }))

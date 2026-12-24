@@ -7,19 +7,17 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
+use oriel_client::{ApiRequest, LocalVault, Session, Sync};
 use oriel_crypto::{SecretVec, UserKey, UserSubkeys};
-use oriel_domain::models::{Folder, ItemData, ItemSummary, VaultItem};
+use oriel_domain::models::{ItemKind, ItemSummary, VaultItem};
 use oriel_domain::totp::{parse_otp, totp_at};
-use oriel_store::sync::{RemoteItemDelta, SyncOutcome};
-use oriel_store::{StoredItem, VaultStore};
 use zeroize::Zeroizing;
 
 use crate::detail::{ItemDetail, value};
-use crate::records::{Record, folder_id};
+use crate::draft::Draft;
+use crate::records::Record;
 use crate::{Secret, ServiceError, now_ms};
 
-/// Decrypted at once. Locking has to wait no longer than for one of these.
-const CHUNK: usize = 200;
 /// How long the master password counts for an item that asks for it.
 const CONFIRMED_FOR: Duration = Duration::from_secs(5 * 60);
 
@@ -49,9 +47,9 @@ pub struct Code {
 }
 
 struct Open {
-    user_id: String,
+    /// For what is not in the vault, see [`Record`].
     subkeys: UserSubkeys,
-    store: VaultStore,
+    vault: LocalVault,
     /// When the user has entered the master password for an item.
     confirmed: HashMap<String, Instant>,
     /// Right after the master password, the user can turn on the fingerprint without entering it
@@ -101,12 +99,12 @@ impl Vault {
         store: &Path,
         by_password: bool,
     ) -> Result<(), ServiceError> {
+        let session = Session::new(copy_of(user_key)?).map_err(|_| ServiceError::Damaged)?;
         let opened = Box::new(Open {
-            user_id: user_id.to_owned(),
             subkeys: user_key
                 .derive_subkeys()
                 .map_err(|_| ServiceError::Damaged)?,
-            store: VaultStore::open(store, user_key)?,
+            vault: LocalVault::open(session, user_id, store)?,
             confirmed: HashMap::new(),
             fresh_key: by_password
                 .then(|| copy_of(user_key))
@@ -129,14 +127,10 @@ impl Vault {
     /// Closes the store and erases the keys. Returns whether the vault was open.
     pub fn lock(&self) -> bool {
         self.epoch.fetch_add(1, Ordering::SeqCst);
-        let Some(mut open) = self.guard().take() else {
-            return false;
-        };
-        open.store.lock();
-        true
+        self.guard().take().is_some()
     }
 
-    /// Encrypts something that is not an item, with the key of the vault.
+    /// Encrypts something that is not an item, with a key of the vault.
     pub fn seal(&self, record: Record<'_>, plaintext: &[u8]) -> Result<Vec<u8>, ServiceError> {
         self.with(|it| record.seal(it.subkeys.item_wrap_key().as_wrapping_key(), plaintext))
     }
@@ -150,43 +144,41 @@ impl Vault {
     }
 
     pub fn index(&self) -> Result<Index, ServiceError> {
-        let rows = self.with(|it| Ok(it.store.list_items()?))?;
-        let mut index = Index::default();
-        for chunk in rows.chunks(CHUNK) {
-            self.with(|open| {
-                for row in chunk {
-                    match folder_id(&row.item_id) {
-                        Some(_) if row.deleted_at.is_some() => {}
-                        Some(id) => index.folders.extend(open.folder(id, row)),
-                        None => match open.item(row) {
-                            Ok(item) => index.items.push(Open::summary(row, &item)),
-                            Err(_) => index.damaged += 1,
-                        },
-                    }
+        self.with(|open| {
+            let list = open.vault.list(now_ms())?;
+            let mut items: Vec<_> = list.items.into_iter().map(|it| it.summary).collect();
+            for item in &mut items {
+                if item.kind == ItemKind::SshKey && item.deleted_at.is_none() {
+                    let key = open
+                        .vault
+                        .field(&item.id, "/data/ssh_key/public_key", true)?;
+                    item.subtitle = ssh_name(&key).map(str::to_owned);
                 }
-                Ok(())
-            })?;
-        }
-        index.items.sort_by_cached_key(|it| it.name.to_lowercase());
-        index
-            .folders
-            .sort_by_cached_key(|it| it.name.to_lowercase());
-        Ok(index)
+            }
+            items.sort_by_cached_key(|it| it.name.to_lowercase());
+            let folders = open.vault.folders()?.into_iter().map(|it| FolderName {
+                id: it.id,
+                name: it.name,
+            });
+            Ok(Index {
+                items,
+                folders: folders.collect(),
+                damaged: list.failed.len(),
+            })
+        })
     }
 
     pub fn detail(&self, item_id: &str) -> Result<ItemDetail, ServiceError> {
         self.with(|open| {
-            let (row, item) = open.find(item_id)?;
-            let is_deleted = row.deleted_at.is_some() || item.deleted_at.is_some();
-            let is_confirmed = open.is_confirmed(item_id);
-            Ok(ItemDetail::new(item_id, &item, is_deleted, is_confirmed))
+            let item = open.item(item_id)?;
+            Ok(ItemDetail::new(item_id, &item, open.is_confirmed(item_id)))
         })
     }
 
     /// One value of an item. For a one-time code, the code of this moment.
     pub fn reveal(&self, item_id: &str, field: &str) -> Result<Secret, ServiceError> {
         self.with(|open| {
-            let (_, item) = open.find(item_id)?;
+            let item = open.item(item_id)?;
             let value = value(&item, field).ok_or(ServiceError::NotFound)?;
             if value.is_secret && item.reprompt && !open.is_confirmed(item_id) {
                 return Err(ServiceError::ConfirmationNeeded);
@@ -200,7 +192,7 @@ impl Vault {
 
     pub fn code(&self, item_id: &str) -> Result<Code, ServiceError> {
         self.with(|open| {
-            let (_, item) = open.find(item_id)?;
+            let item = open.item(item_id)?;
             if item.reprompt && !open.is_confirmed(item_id) {
                 return Err(ServiceError::ConfirmationNeeded);
             }
@@ -221,58 +213,90 @@ impl Vault {
         })
     }
 
-    /// The revision up to which this device knows everything.
-    pub fn cursor(&self) -> Result<u64, ServiceError> {
-        self.with(|it| Ok(it.store.get_last_revision_id()?))
+    pub fn draft(&self, item_id: &str) -> Result<Draft, ServiceError> {
+        self.with(|open| {
+            let item = open.item(item_id)?;
+            if item.reprompt && !open.is_confirmed(item_id) {
+                return Err(ServiceError::ConfirmationNeeded);
+            }
+            Ok(Draft {
+                id: Some(item_id.to_owned()),
+                revision: open.vault.detail(item_id)?.item.revision,
+                from: (item.item_version, item.updated_at),
+                item,
+            })
+        })
+    }
+
+    /// Returns the ID of the item. If somebody else has changed it since the draft was made, the
+    /// next synchronization keeps both.
+    pub fn save(&self, draft: &Draft) -> Result<String, ServiceError> {
+        let json = draft.item.to_json().map_err(|_| ServiceError::Damaged)?;
+        let json = std::str::from_utf8(json.expose()).map_err(|_| ServiceError::Damaged)?;
+        self.with(|open| {
+            let Some(id) = &draft.id else {
+                return Ok(open.vault.create(json, now_ms())?);
+            };
+            let now = open.item(id)?;
+            // The server may have taken our last change meanwhile, which gives the same item
+            // another revision. That is no conflict.
+            let revision = if draft.from == (now.item_version, now.updated_at) {
+                open.vault.detail(id)?.item.revision
+            } else {
+                draft.revision
+            };
+            let is_confirmed = open.is_confirmed(id);
+            open.vault
+                .update(id, revision, json, is_confirmed, now_ms())?;
+            Ok(id.clone())
+        })
+    }
+
+    pub fn trash(&self, item_id: &str) -> Result<(), ServiceError> {
+        self.with(|open| Ok(open.vault.trash(item_id, now_ms())?))
+    }
+
+    pub fn restore(&self, item_id: &str) -> Result<(), ServiceError> {
+        self.with(|open| Ok(open.vault.restore(item_id, now_ms())?))
     }
 
     /// Whether the store has changes that the server never got.
     pub fn has_unsent(&self) -> Result<bool, ServiceError> {
-        self.with(|it| Ok(it.store.list_items()?.iter().any(|it| it.local_dirty)))
+        self.with(|it| Ok(it.vault.pending_count()? > 0))
     }
 
-    pub fn set_cursor(&self, revision: u64) -> Result<(), ServiceError> {
-        self.with(|it| Ok(it.store.set_last_revision_id(revision)?))
-    }
-
-    /// Stores what the server has sent. Refuses a version older than one that was here before.
-    pub fn apply(
+    /// For a synchronization that began at `epoch`. It ends when the vault is locked, because
+    /// somebody else may be the next to open one.
+    fn with_since<R>(
         &self,
-        user_id: &str,
-        mut remote: RemoteItemDelta,
-    ) -> Result<SyncOutcome, ServiceError> {
+        epoch: u64,
+        run: impl FnOnce(&mut Open) -> Result<R, ServiceError>,
+    ) -> Result<R, ServiceError> {
         self.with(|open| {
-            if open.user_id != user_id {
+            if self.epoch() != epoch {
                 return Err(ServiceError::VaultLocked);
             }
-            let row = StoredItem {
-                item_id: remote.item_id.clone(),
-                collection_id: None,
-                ciphertext: std::mem::take(&mut remote.ciphertext),
-                server_revision: remote.server_revision,
-                base_revision: remote.server_revision,
-                highest_item_version: 0,
-                local_dirty: false,
-                conflict_of: None,
-                deleted_at: remote.deleted_at,
-                updated_at: remote.updated_at,
-            };
-            // Damaged ones are stored too, or they would come again with every sync. The version
-            // of a deleted item counts as well, because the server keeps its last envelope.
-            if folder_id(&row.item_id).is_none()
-                && let Ok(item) = open.item(&row)
-            {
-                remote.item_version = item.item_version;
-                remote.domains = Open::summary(&row, &item)
-                    .uris
-                    .into_iter()
-                    .map(|it| it.uri)
-                    .collect();
-            } else if let Some(known) = open.store.get_item(&row.item_id)? {
-                remote.item_version = known.highest_item_version;
-            }
-            remote.ciphertext = row.ciphertext;
-            Ok(open.store.apply_remote_delta(&remote, now_ms())?)
+            run(open)
+        })
+    }
+
+    pub fn next_request(
+        &self,
+        epoch: u64,
+        sync: &mut Sync,
+    ) -> Result<Option<ApiRequest>, ServiceError> {
+        self.with_since(epoch, |it| Ok(sync.next(&it.vault)?))
+    }
+
+    pub fn take_answer(
+        &self,
+        epoch: u64,
+        sync: &mut Sync,
+        status: u16,
+        body: &str,
+    ) -> Result<(), ServiceError> {
+        self.with_since(epoch, |it| {
+            Ok(sync.respond(&mut it.vault, status, body, now_ms())?)
         })
     }
 }
@@ -284,46 +308,10 @@ impl Open {
             .is_some_and(|it| it.elapsed() < CONFIRMED_FOR)
     }
 
-    fn find(&self, item_id: &str) -> Result<(StoredItem, VaultItem), ServiceError> {
-        // A folder is no item.
-        if folder_id(item_id).is_some() {
-            return Err(ServiceError::NotFound);
-        }
-        let row = self
-            .store
-            .get_item(item_id)?
-            .ok_or(ServiceError::NotFound)?;
-        let item = self.item(&row)?;
-        Ok((row, item))
-    }
-
-    fn item(&self, row: &StoredItem) -> Result<VaultItem, ServiceError> {
-        let key = self.subkeys.item_wrap_key().as_wrapping_key();
-        let json = Record::item(&self.user_id, &row.item_id).open(key, &row.ciphertext)?;
-        VaultItem::from_json(json.expose()).map_err(|_| ServiceError::Damaged)
-    }
-
-    fn summary(row: &StoredItem, item: &VaultItem) -> ItemSummary {
-        let mut summary = ItemSummary::new(&row.item_id, item);
-        if let ItemData::SshKey(key) = &item.data {
-            summary.subtitle = ssh_name(&key.public_key).map(str::to_owned);
-        }
-        summary.deleted_at = summary
-            .deleted_at
-            .or(row.deleted_at.map(oriel_domain::models::UnixMillis));
-        summary
-    }
-
-    fn folder(&self, id: &str, row: &StoredItem) -> Option<FolderName> {
-        let key = self.subkeys.item_wrap_key().as_wrapping_key();
-        let json = Record::folder(&self.user_id, id)
-            .open(key, &row.ciphertext)
-            .ok()?;
-        let name = Folder::from_json(json.expose()).ok()?.name;
-        Some(FolderName {
-            id: id.to_owned(),
-            name,
-        })
+    /// The keys of its passkeys are empty. Items in the trash are not found.
+    fn item(&self, item_id: &str) -> Result<VaultItem, ServiceError> {
+        let json = Zeroizing::new(self.vault.draft(item_id, true)?);
+        VaultItem::from_json(json.as_bytes()).map_err(|_| ServiceError::Damaged)
     }
 }
 

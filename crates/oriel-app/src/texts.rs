@@ -68,10 +68,43 @@ texts! {
     CopyPublicKey = "copy.public_key",
     CopyTotp = "copy.totp",
     CopyUsername = "copy.username",
+    EditAddField = "edit.addField",
+    EditAddWebsite = "edit.addWebsite",
+    EditCustomFields = "edit.customFields",
+    EditDiscard = "edit.discard",
+    EditDiscardConfirm = "edit.discardConfirm",
+    EditFieldName = "edit.fieldName",
+    EditFieldValue = "edit.fieldValue",
+    EditFolder = "edit.folder",
+    EditKindBoolean = "edit.kind.boolean",
+    EditKindHidden = "edit.kind.hidden",
+    EditKindText = "edit.kind.text",
+    EditName = "edit.name",
+    EditNameNeeded = "edit.nameNeeded",
+    EditNoFolder = "edit.noFolder",
+    EditNotPublicKey = "edit.notPublicKey",
+    EditRemove = "edit.remove",
+    EditReprompt = "edit.reprompt",
+    GeneratorAgain = "generator.again",
+    GeneratorDigits = "generator.digits",
+    GeneratorLength = "generator.length",
+    GeneratorLowercase = "generator.lowercase",
+    GeneratorPassphrase = "generator.passphrase",
+    GeneratorPassword = "generator.password",
+    GeneratorSymbols = "generator.symbols",
+    GeneratorTitle = "generator.title",
+    GeneratorUppercase = "generator.uppercase",
+    GeneratorUse = "generator.use",
+    GeneratorWords = "generator.words",
     ItemBack = "item.back",
+    ItemDelete = "item.delete",
+    ItemDeleteConfirm = "item.deleteConfirm",
+    ItemEdit = "item.edit",
+    ItemNew = "item.new",
     ItemNotFound = "item.notFound",
     ItemOpen = "item.open",
     ItemProtected = "item.protected",
+    ItemRestore = "item.restore",
     ListNone = "list.none",
     ListUnreadable = "list.unreadable",
     NavAll = "nav.all",
@@ -153,6 +186,11 @@ pub fn m(message: Message) -> SharedString {
     message.format(texts().0, &[]).into()
 }
 
+/// A text with the name of something in it.
+pub fn named(text: Text, name: &str) -> SharedString {
+    t(text).replace("{name}", name).into()
+}
+
 /// A text with one number in it.
 pub fn count(text: Text, count: usize) -> SharedString {
     t(text).replace("{count}", &count.to_string()).into()
@@ -182,6 +220,12 @@ pub fn field_label(id: &str) -> SharedString {
             text.cloned().unwrap_or_else(|| name.to_owned().into())
         }
     }
+}
+
+/// The same in a form, where the user enters the key and not the code.
+pub fn input_label(id: &str) -> SharedString {
+    let text = texts().1.get(&format!("field.{id}"));
+    text.cloned().unwrap_or_else(|| id.to_owned().into())
 }
 
 /// What the user can do about an error.

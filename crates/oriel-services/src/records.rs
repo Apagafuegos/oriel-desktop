@@ -1,5 +1,4 @@
-//! How the vault names and encrypts its records. Every client has to use the same names, or it
-//! cannot read what the others wrote. See `docs/contracts.md` of `oriel-extension`.
+//! What only this device encrypts, such as its tokens. Items are the business of `oriel-client`.
 
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
@@ -17,20 +16,6 @@ pub struct Record<'a> {
 }
 
 impl<'a> Record<'a> {
-    pub const fn item(user_id: &'a str, id: &'a str) -> Self {
-        Self {
-            user_id,
-            id,
-            path: "item",
-        }
-    }
-    pub const fn folder(user_id: &'a str, id: &'a str) -> Self {
-        Self {
-            user_id,
-            id,
-            path: "folder",
-        }
-    }
     /// The key of the tokens. Only this device has one.
     pub const fn token_key(user_id: &'a str) -> Self {
         Self {
@@ -66,18 +51,6 @@ impl<'a> Record<'a> {
             .and_then(|it| it.open(key, self.context()))
             .map_err(|_| ServiceError::Damaged)
     }
-}
-
-/// The store has one table. Folders have the same columns as items, so they live there under a
-/// name that no item can have, because the IDs of items are UUIDs.
-const FOLDER_PREFIX: &str = "folder/";
-
-pub fn folder_row(id: &str) -> String {
-    format!("{FOLDER_PREFIX}{id}")
-}
-/// The ID of the folder in a row, or `None` for an item.
-pub fn folder_id(row_id: &str) -> Option<&str> {
-    row_id.strip_prefix(FOLDER_PREFIX)
 }
 
 /// Bytes that travel as base64.

@@ -41,7 +41,14 @@ impl Files {
 
     /// The encrypted store of one user. Accounts never share one.
     pub fn store(&self, user_id: &str) -> PathBuf {
-        self.folder.join(format!("vault-{user_id}.db"))
+        self.folder.join(format!("vault-{user_id}-2.db"))
+    }
+
+    /// Deletes the store from before `oriel-core` 0.6. Opening it now would empty it but keep its
+    /// place in the changes of the server, so nothing would ever come back. It only had copies of
+    /// what the server has.
+    pub fn remove_old_store(&self, user_id: &str) -> Result<(), ServiceError> {
+        Self::remove_store(&self.folder.join(format!("vault-{user_id}.db")))
     }
 
     /// Deletes a store together with the files that SQLite keeps next to it.
