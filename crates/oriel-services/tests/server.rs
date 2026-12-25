@@ -10,12 +10,14 @@ use std::time::Duration;
 
 use oriel_platform::Nothing;
 use oriel_services::bridge::{ServiceHandle, ServiceRuntime};
+use oriel_services::models::ItemData;
 use oriel_services::requests::{
-    Confirm, GetCode, GetDetail, GetIndex, GetState, Lock, Register, Reveal, SecondFactor, SignIn,
-    Sync, Unlock,
+    Confirm, GetCode, GetDetail, GetDraft, GetIndex, GetState, Lock, Register, Restore, Reveal,
+    Save, SecondFactor, SignIn, Sync, Trash, Unlock,
 };
 use oriel_services::{
-    AccountState, Event, FieldValue, LockReason, Method, Secret, Service, ServiceError, SignInStep,
+    AccountState, Draft, Event, FieldValue, ItemKind, LockReason, Method, Secret, Service,
+    ServiceError, SignInStep,
 };
 use serde_json::{Value, json};
 use support::{EMAIL, OtherDevice, PASSWORD, Server, code_of, id};
@@ -85,6 +87,25 @@ impl Desktop {
             field: field.to_owned(),
         };
         self.ask(request).map(|it| it.to_string())
+    }
+    /// Adds a login, or changes the password of one.
+    fn save(&self, draft: Option<Draft>, name: &str, password: &str) -> String {
+        let mut draft = draft.unwrap_or_else(|| Draft::new(&ItemKind::Login).unwrap());
+        draft.item.name = name.to_owned();
+        let ItemData::Login(login) = &mut draft.item.data else {
+            panic!("no login");
+        };
+        login.password = Some(password.into());
+        self.ask(Save(draft)).unwrap()
+    }
+    fn draft(&self, item_id: &str) -> Draft {
+        let draft = self.ask(GetDraft(item_id.to_owned()));
+        draft.map_err(|it| it.to_string()).unwrap()
+    }
+    fn in_trash(&self) -> Vec<String> {
+        let index = self.ask(GetIndex).map_err(|it| it.to_string()).unwrap();
+        let items = index.items.iter().filter(|it| it.deleted_at.is_some());
+        items.map(|it| it.name.clone()).collect()
     }
     fn names(&self) -> Vec<String> {
         let index: Arc<_> = self.ask(GetIndex).map_err(|it| it.to_string()).unwrap();
@@ -417,4 +438,126 @@ fn a_second_factor_that_nobody_asked_for_opens_nothing() {
         code: secret("123456"),
     };
     assert_eq!(desktop.ask(request), Err(ServiceError::SignInNeeded));
+}
+
+#[test]
+fn what_is_added_and_changed_here_gets_everywhere() {
+    let Some(server) = Server::start() else {
+        return;
+    };
+    let folder = tempfile::tempdir().unwrap();
+    let desktop = Desktop::start(folder.path());
+    desktop.register(&server);
+    let another = tempfile::tempdir().unwrap();
+    let another = Desktop::start(another.path());
+    assert_eq!(another.sign_in(&server, PASSWORD), Ok(SignInStep::Done));
+
+    // Edited again while the server takes the first version. That is no conflict.
+    let item = desktop.save(None, "Bank", "one");
+    let draft = desktop.draft(&item);
+    desktop.ask(Sync).unwrap();
+    assert_eq!(desktop.save(Some(draft), "Bank", "two"), item);
+    desktop.ask(Sync).unwrap();
+    another.ask(Sync).unwrap();
+    assert_eq!(another.names(), ["Bank"]);
+    assert_eq!(another.reveal(&item, "password").unwrap(), "two");
+
+    // Both change it. Nobody loses anything.
+    let (ours, theirs) = (desktop.draft(&item), another.draft(&item));
+    another.save(Some(theirs), "Bank", "theirs");
+    another.ask(Sync).unwrap();
+    desktop.ask(Sync).unwrap();
+    let copy = desktop.save(Some(ours), "Bank", "ours");
+    assert_eq!(copy, item);
+    desktop.ask(Sync).unwrap();
+    assert_eq!(desktop.names(), ["Bank", "Bank (conflict copy)"]);
+    assert_eq!(desktop.reveal(&item, "password").unwrap(), "theirs");
+
+    desktop.ask(Trash(item.clone())).unwrap();
+    assert_eq!(desktop.in_trash(), ["Bank"]);
+    assert_eq!(
+        desktop.reveal(&item, "password"),
+        Err(ServiceError::NotFound)
+    );
+    desktop.ask(Sync).unwrap();
+    another.ask(Sync).unwrap();
+    assert_eq!(another.in_trash(), ["Bank"]);
+    another.ask(Restore(item.clone())).unwrap();
+    another.ask(Sync).unwrap();
+    desktop.ask(Sync).unwrap();
+    assert!(desktop.in_trash().is_empty());
+    assert_eq!(desktop.reveal(&item, "password").unwrap(), "theirs");
+}
+
+#[test]
+fn changes_wait_for_the_server() {
+    let Some(mut server) = Server::start() else {
+        return;
+    };
+    let folder = tempfile::tempdir().unwrap();
+    let desktop = Desktop::start(folder.path());
+    desktop.register(&server);
+    server.stop();
+    let item = desktop.save(None, "Written on a train", "one");
+    assert_eq!(desktop.ask(Sync), Err(ServiceError::Offline));
+    assert_eq!(desktop.names(), ["Written on a train"]);
+
+    // Also over a restart.
+    drop(desktop);
+    let desktop = Desktop::start(folder.path());
+    desktop.unlock(PASSWORD).unwrap();
+    assert_eq!(desktop.reveal(&item, "password").unwrap(), "one");
+    server.restart();
+    desktop.ask(Sync).unwrap();
+    let another = tempfile::tempdir().unwrap();
+    let another = Desktop::start(another.path());
+    another.sign_in(&server, PASSWORD).unwrap();
+    another.ask(Sync).unwrap();
+    assert_eq!(another.names(), ["Written on a train"]);
+}
+
+#[test]
+fn a_protected_item_asks_before_it_is_edited() {
+    let Some(server) = Server::start() else {
+        return;
+    };
+    let folder = tempfile::tempdir().unwrap();
+    let desktop = Desktop::start(folder.path());
+    desktop.register(&server);
+    let mut draft = Draft::new(&ItemKind::SecureNote).unwrap();
+    draft.item.name = "Diary".to_owned();
+    draft.item.reprompt = true;
+    let item = desktop.ask(Save(draft)).unwrap();
+    let refused = desktop.ask(GetDraft(item.clone())).err();
+    assert_eq!(refused, Some(ServiceError::ConfirmationNeeded));
+    let confirm = Confirm {
+        item_id: item.clone(),
+        password: secret(PASSWORD),
+    };
+    desktop.ask(confirm).unwrap();
+    assert!(!desktop.draft(&item).is_new());
+}
+
+/// See `Files::remove_old_store`.
+#[test]
+fn the_store_of_an_older_version_is_replaced() {
+    let Some(server) = Server::start() else {
+        return;
+    };
+    let folder = tempfile::tempdir().unwrap();
+    let desktop = Desktop::start(folder.path());
+    desktop.register(&server);
+    desktop.save(None, "Bank", "one");
+    desktop.ask(Sync).unwrap();
+    desktop.ask(Lock(LockReason::User)).unwrap();
+    let store = files_of(folder.path())
+        .into_iter()
+        .find(|it| it.to_string_lossy().ends_with("-2.db"))
+        .unwrap();
+    let old = PathBuf::from(store.to_string_lossy().replace("-2.db", ".db"));
+    std::fs::rename(&store, &old).unwrap();
+    desktop.unlock(PASSWORD).unwrap();
+    assert!(!old.exists());
+    desktop.ask(Sync).unwrap();
+    assert_eq!(desktop.names(), ["Bank"]);
 }

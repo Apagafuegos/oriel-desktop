@@ -4,9 +4,9 @@ use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::Duration;
 
-use oriel_services::requests::{Confirm, GetCode, GetDetail, Reveal};
+use oriel_services::requests::{Confirm, GetCode, GetDetail, GetDraft, Restore, Reveal, Trash};
 use oriel_services::{
-    Field, FieldValue, Index, ItemDetail, ItemKind, ItemSummary, Secret, ServiceError,
+    Draft, Field, FieldValue, Index, ItemDetail, ItemKind, ItemSummary, Secret, ServiceError,
 };
 use oriel_ui::gpui::prelude::*;
 use oriel_ui::gpui::{
@@ -22,8 +22,8 @@ use oriel_ui::{
 use super::eye;
 use super::look::{copy_label, labels, main_field, signs, tile_of};
 use crate::Services;
-use crate::copying::{Copying, LookAt};
-use crate::texts::{Message, Text, error_text, field_label, m, seconds, t};
+use crate::copying::{Copying, LookAt, keys};
+use crate::texts::{Message, Text, error_text, field_label, m, named, seconds, t};
 
 /// Longer lines are hard to read, and take the buttons far from their values.
 const WIDTH: f32 = 720.0;
@@ -40,6 +40,8 @@ pub enum DetailEvent {
     Back,
     /// Needs the user, so it has to be on the screen.
     Show,
+    /// The user wants to change the item.
+    Edit(Box<Draft>),
 }
 impl EventEmitter<DetailEvent> for Detail {}
 
@@ -61,6 +63,8 @@ pub struct Detail {
     /// Below the password, where the user is looking.
     password_error: Option<SharedString>,
     is_busy: bool,
+    /// The user has to say yes before the item goes to the trash.
+    is_deleting: bool,
     scroll: ScrollHandle,
     /// The secrets that are shown right now, each with the task that hides it again.
     revealed: HashMap<String, (Secret, Task<()>)>,
@@ -104,6 +108,7 @@ impl Detail {
             is_password_shown: false,
             password_error: None,
             is_busy: false,
+            is_deleting: false,
             scroll: ScrollHandle::new(),
             revealed: HashMap::new(),
             code: None,
@@ -163,6 +168,11 @@ impl Detail {
         self.code_error = None;
         self.error = None;
         self.password_error = None;
+        if self.is_in_trash() {
+            // There is nothing to see until it is taken out.
+            self.item = None;
+            return cx.notify();
+        }
         let item = self.services.call(GetDetail(self.summary.id.clone()));
         let visit = self.visit;
         cx.spawn(async move |this, cx| {
@@ -191,6 +201,115 @@ impl Detail {
             });
         })
         .detach();
+    }
+
+    const fn is_in_trash(&self) -> bool {
+        self.summary.deleted_at.is_some()
+    }
+
+    /// Asks for everything in the item, to change it.
+    pub fn edit(&self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(item) = &self.item else { return };
+        if matches!(item.kind, ItemKind::Other(_)) {
+            return;
+        }
+        if item.needs_confirmation {
+            cx.emit(DetailEvent::Show);
+            return self.password.update(cx, |it, cx| it.focus(window, cx));
+        }
+        let draft = self.services.call(GetDraft(self.summary.id.clone()));
+        let visit = self.visit;
+        cx.spawn(async move |this, cx| {
+            let draft = draft.await;
+            let _ = this.update(cx, |this, cx| match draft {
+                _ if this.visit != visit => {}
+                Ok(draft) => cx.emit(DetailEvent::Edit(Box::new(draft))),
+                Err(ServiceError::ConfirmationNeeded) => this.load(cx),
+                Err(error) => {
+                    this.error = Some(error_text(error));
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
+    }
+
+    #[cfg(test)]
+    pub fn id(&self) -> &str {
+        &self.summary.id
+    }
+
+    #[cfg(test)]
+    pub fn is_loaded(&self) -> bool {
+        self.item.is_some()
+    }
+
+    /// Moves the item to the trash, or takes it out again. The list hears of it by itself.
+    pub fn move_item(&mut self, cx: &mut Context<Self>) {
+        if self.is_busy {
+            return;
+        }
+        let id = self.summary.id.clone();
+        let (services, is_in_trash) = (self.services.clone(), self.is_in_trash());
+        self.is_busy = true;
+        self.is_deleting = false;
+        cx.notify();
+        cx.spawn(async move |this, cx| {
+            let answer = if is_in_trash {
+                services.call(Restore(id)).await
+            } else {
+                services.call(Trash(id)).await
+            };
+            let _ = this.update(cx, |this, cx| {
+                this.is_busy = false;
+                this.error = answer.err().map(error_text);
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// Asks before the item goes to the trash.
+    fn delete_question(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        if !self.is_deleting {
+            return None;
+        }
+        let it = palette(cx);
+        let question = div()
+            .id("delete-question")
+            .role(Role::Alert)
+            .flex()
+            .flex_col()
+            .gap(u(space::X3))
+            .p(u(space::X4))
+            .mb(u(space::X4))
+            .rounded(u(radius::XL))
+            .border_1()
+            .border_color(it.border_control)
+            .bg(it.surface_raised)
+            .child(
+                div()
+                    .typeset(&typography::BODY_STRONG)
+                    .child(named(Text::ItemDeleteConfirm, &self.summary.name)),
+            )
+            .child(
+                div()
+                    .flex()
+                    .flex_wrap()
+                    .gap(u(space::X2))
+                    .child(
+                        Button::new("delete-yes", t(Text::ItemToTrash), ButtonKind::Danger)
+                            .on_click(cx.listener(|this, _, _, cx| this.move_item(cx))),
+                    )
+                    .child(
+                        Button::new("delete-no", m(Message::ActionCancel), ButtonKind::Quiet)
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.is_deleting = false;
+                                cx.notify();
+                            })),
+                    ),
+            );
+        Some(question.into_any_element())
     }
 
     /// Asks for the code now, and again whenever it has run out.
@@ -401,6 +520,29 @@ impl Detail {
                     .child(name.text_color(it.text_default))
                     .children(labels(item, &self.index, cx)),
             )
+            .children(self.item.as_ref().map(|item| {
+                let is_known = !matches!(item.kind, ItemKind::Other(_));
+                div()
+                    .flex()
+                    .flex_none()
+                    .gap(u(space::X1))
+                    .when(is_known, |this| {
+                        this.child(
+                            IconButton::new("edit", "action.edit", t(Text::ItemEdit))
+                                .keys(keys("E", cx))
+                                .on_click(cx.listener(|this, _, window, cx| this.edit(window, cx))),
+                        )
+                    })
+                    .child(
+                        IconButton::new("delete", "vault.trash", t(Text::ItemToTrash)).on_click(
+                            cx.listener(|this, _, _, cx| {
+                                this.is_deleting = !this.is_deleting;
+                                this.scroll.set_offset(Default::default());
+                                cx.notify();
+                            }),
+                        ),
+                    )
+            }))
             .enters("header", space::X2)
             .into_any_element()
     }
@@ -924,6 +1066,15 @@ impl Render for Detail {
                             .clone()
                             .map(|text| notice("detail-error", text, cx)),
                     )
+                    .children(self.delete_question(cx))
+                    .when(self.is_in_trash(), |this| {
+                        let restore =
+                            Button::new("restore", t(Text::ItemRestore), ButtonKind::Primary)
+                                .icon("action.restore")
+                                .disabled(self.is_busy)
+                                .on_click(cx.listener(|this, _, _, cx| this.move_item(cx)));
+                        this.child(div().flex().child(restore))
+                    })
                     .when(self.item.is_some(), |this| {
                         let body = div().flex().flex_col().gap(u(space::X3)).children(body);
                         this.child(body.enters("body", space::X3))

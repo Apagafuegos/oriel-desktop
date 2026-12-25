@@ -110,6 +110,64 @@ fn from_a_new_account_to_a_locked_vault() {
     cx.simulate_input("libr");
     assert_eq!(names(cx), ["City Library"]);
 
+    // The user adds something, in the place of the logins.
+    let open = vault(&shell, cx).unwrap();
+    let logins = Place::Kind(oriel_services::ItemKind::Login);
+    open.update_in(cx, |it, window, cx| it.go(logins, window, cx));
+    cx.simulate_keystrokes(&secondary("n"));
+    let has_form = |cx: &VisualTestContext| open.read_with(cx, |it, _| it.has_form());
+    assert!(has_form(cx));
+    cx.simulate_keystrokes(&secondary("s"));
+    cx.run_until_parked();
+    assert!(has_form(cx), "it needs a name");
+    cx.simulate_input("Bakery");
+    // What the generator shows is what is saved.
+    let form = open.read_with(cx, |it, _| it.form()).unwrap();
+    form.update_in(cx, |it, window, cx| it.toggle_generator(window, cx));
+    drop(form);
+    cx.simulate_keystrokes(&secondary("s"));
+    wait(cx, |cx| !has_form(cx) && names(cx).len() == 3);
+    let is_loaded = |cx: &VisualTestContext| {
+        open.read_with(cx, |it, cx| {
+            it.selected().is_some_and(|it| it.read(cx).is_loaded())
+        })
+    };
+    wait(cx, |cx| is_loaded(cx));
+
+    let password = |cx: &mut VisualTestContext| {
+        let id = open.read_with(cx, |it, cx| it.selected().unwrap().read(cx).id().to_owned());
+        let draft = runtime
+            .handle()
+            .call(oriel_services::requests::GetDraft(id));
+        cx.executor().allow_parking();
+        let mut draft = cx.foreground_executor().block_test(draft).unwrap();
+        draft.text("password").as_str().to_owned()
+    };
+    assert_eq!(password(cx).len(), 20);
+
+    // Changes are not lost by accident.
+    cx.simulate_keystrokes(&secondary("e"));
+    wait(cx, |cx| has_form(cx));
+    cx.simulate_input(" of Jane");
+    cx.simulate_keystrokes("escape");
+    assert!(has_form(cx));
+    cx.simulate_keystrokes("enter");
+    wait(cx, |cx| {
+        !has_form(cx) && names(cx) == ["Bakery of Jane", "City Library", "Harbor Books"]
+    });
+    wait(cx, |cx| is_loaded(cx));
+    // Without changes, nobody is asked.
+    cx.simulate_keystrokes(&secondary("e"));
+    wait(cx, |cx| has_form(cx));
+    cx.simulate_keystrokes("escape");
+    assert!(!has_form(cx));
+
+    let detail = open.read_with(cx, |it, _| it.selected()).unwrap();
+    detail.update(cx, |it, cx| it.move_item(cx));
+    drop(detail);
+    wait(cx, |cx| names(cx) == ["City Library", "Harbor Books"]);
+    drop(open);
+
     // Nothing of the vault is left in the interface.
     let weak = vault(&shell, cx).unwrap().downgrade();
     cx.simulate_keystrokes(&secondary("l"));

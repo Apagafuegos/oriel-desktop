@@ -2,7 +2,9 @@
 
 use std::time::Duration;
 
-use reqwest::{Method, redirect};
+use oriel_client::ApiRequest;
+use reqwest::header::CONTENT_TYPE;
+use reqwest::{Method, RequestBuilder, StatusCode, redirect};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 use serde_json::Value;
@@ -73,44 +75,18 @@ impl Net {
         })
     }
 
-    pub async fn get<R: DeserializeOwned>(&self, path: &str, token: &str) -> Result<R, NetError> {
-        self.send(Method::GET, path, None::<&()>, Some(token)).await
-    }
-
     pub async fn post<R: DeserializeOwned>(
         &self,
         path: &str,
         body: &impl Serialize,
         token: Option<&str>,
     ) -> Result<R, NetError> {
-        self.send(Method::POST, path, Some(body), token).await
-    }
-
-    async fn send<R: DeserializeOwned>(
-        &self,
-        method: Method,
-        path: &str,
-        body: Option<&impl Serialize>,
-        token: Option<&str>,
-    ) -> Result<R, NetError> {
-        let mut request = self
-            .client
-            .request(method, format!("{}/api/v1/{path}", self.server));
-        if let Some(body) = body {
-            request = request.json(body);
-        }
+        let url = format!("{}/api/v1/{path}", self.server);
+        let mut request = self.client.post(url).json(body);
         if let Some(token) = token {
             request = request.bearer_auth(token);
         }
-        let mut response = request.send().await.map_err(|_| NetError::Offline)?;
-        let status = response.status();
-        let mut bytes = Vec::new();
-        while let Some(chunk) = response.chunk().await.map_err(|_| NetError::Offline)? {
-            if bytes.len() + chunk.len() > MAX_ANSWER {
-                return Err(NetError::Unexpected);
-            }
-            bytes.extend_from_slice(&chunk);
-        }
+        let (status, mut bytes) = Self::send(request).await?;
         let result = if status.is_success() {
             serde_json::from_slice(&bytes).map_err(|_| NetError::Unexpected)
         } else {
@@ -124,5 +100,33 @@ impl Net {
         // May hold tokens.
         bytes.zeroize();
         result
+    }
+
+    /// Carries a request of `oriel-client`, which also reads the answer, whatever it is.
+    pub async fn carry(&self, it: &ApiRequest, token: &str) -> Result<(u16, String), NetError> {
+        let method = Method::from_bytes(it.method.as_bytes()).map_err(|_| NetError::Unexpected)?;
+        let url = format!("{}{}", self.server, it.path);
+        let mut request = self.client.request(method, url).bearer_auth(token);
+        if let Some(body) = &it.body {
+            request = request
+                .header(CONTENT_TYPE, "application/json")
+                .body(body.clone());
+        }
+        let (status, bytes) = Self::send(request).await?;
+        let body = String::from_utf8(bytes).map_err(|_| NetError::Unexpected)?;
+        Ok((status.as_u16(), body))
+    }
+
+    async fn send(request: RequestBuilder) -> Result<(StatusCode, Vec<u8>), NetError> {
+        let mut response = request.send().await.map_err(|_| NetError::Offline)?;
+        let status = response.status();
+        let mut bytes = Vec::new();
+        while let Some(chunk) = response.chunk().await.map_err(|_| NetError::Offline)? {
+            if bytes.len() + chunk.len() > MAX_ANSWER {
+                return Err(NetError::Unexpected);
+            }
+            bytes.extend_from_slice(&chunk);
+        }
+        Ok((status, bytes))
     }
 }

@@ -470,6 +470,7 @@ impl Accounts {
 
     /// The fingerprint works again, but only for the account that it was set up for.
     fn password_entered(&self, user_id: Uuid) -> Result<(), ServiceError> {
+        self.files.remove_old_store(&user_id.to_string())?;
         let mut saved = Saved::read(&self.files);
         match &mut saved.key {
             Some(key) if key.user_id == user_id => key.renew(),

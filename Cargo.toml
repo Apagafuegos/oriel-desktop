@@ -18,9 +18,9 @@ oriel-services = { path = "crates/oriel-services", version = "0.1.0" }
 oriel-ui = { path = "crates/oriel-ui", version = "0.1.0" }
 
 # Other Oriel repositories, always by release.
-oriel-crypto = { git = "https://github.com/Apagafuegos/oriel-core", tag = "v0.5.0" }
-oriel-domain = { git = "https://github.com/Apagafuegos/oriel-core", tag = "v0.5.0" }
-oriel-store = { git = "https://github.com/Apagafuegos/oriel-core", tag = "v0.5.0" }
+oriel-client = { git = "https://github.com/Apagafuegos/oriel-core", tag = "v0.6.0" }
+oriel-crypto = { git = "https://github.com/Apagafuegos/oriel-core", tag = "v0.6.0" }
+oriel-domain = { git = "https://github.com/Apagafuegos/oriel-core", tag = "v0.6.0" }
 oriel-theme = { git = "https://github.com/Apagafuegos/oriel-design", tag = "v1.0.0" }
 
 # GPUI is before 1.0. The three move together, and only `oriel-ui` may use them.
@@ -38,6 +38,7 @@ reqwest = { version = "0.13.1", default-features = false, features = ["json", "r
 rustix = { version = "1.1.7", features = ["process"] }
 serde = { version = "1.0.228", features = ["derive"] }
 serde_json = "1.0.149"
+sha2 = "0.11.3"
 tempfile = "3.24.0"
 thiserror = "2.0.21"
 tokio = { version = "1.49.0", features = ["macros", "rt-multi-thread", "sync", "time"] }

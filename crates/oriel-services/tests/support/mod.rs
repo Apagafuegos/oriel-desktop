@@ -89,9 +89,13 @@ impl Server {
     /// sign in, of which it allows only a few a minute.
     pub fn restart(&mut self) {
         let binary = std::env::var_os("ORIEL_SERVER_BIN").unwrap();
-        self.process.kill().unwrap();
-        self.process.wait().unwrap();
+        self.stop();
         self.process = run_server(&binary, self.folder.path(), self.port);
+    }
+
+    pub fn stop(&mut self) {
+        let _ = self.process.kill();
+        let _ = self.process.wait();
     }
 
     pub fn url(&self) -> String {
@@ -122,8 +126,7 @@ impl Server {
 
 impl Drop for Server {
     fn drop(&mut self) {
-        let _ = self.process.kill();
-        let _ = self.process.wait();
+        self.stop();
     }
 }
 

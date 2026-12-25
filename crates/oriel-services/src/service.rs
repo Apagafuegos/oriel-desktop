@@ -4,8 +4,8 @@ use std::path::Path;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
+use oriel_client::{ApiRequest, Sync};
 use oriel_platform::{Availability, BiometricVault};
-use serde::de::DeserializeOwned;
 use tokio::sync::Mutex;
 
 use crate::account::{Account, Accounts};
@@ -13,7 +13,6 @@ use crate::biometrics::Shortcut;
 use crate::bridge::Events;
 use crate::files::Files;
 use crate::net::{Net, NetError};
-use crate::sync;
 use crate::tokens::TokenStore;
 use crate::vault::Vault;
 use crate::{ServiceError, now_ms};
@@ -132,18 +131,17 @@ impl Service {
     }
 
     /// Asks the server in the name of the user. Needs the open vault.
-    async fn get<R: DeserializeOwned>(
+    async fn ask(
         &self,
-        account: &Account,
+        user_id: &str,
         net: &Net,
-        path: &str,
-    ) -> Result<R, ServiceError> {
-        let user_id = account.user_id.to_string();
-        let token = self.tokens.access(&user_id, net, None).await?;
-        let answer = match net.get(path, &token).await {
-            Err(NetError::Refused(401, _)) => {
-                let renewed = self.tokens.access(&user_id, net, Some(&token)).await?;
-                net.get(path, &renewed).await
+        request: &ApiRequest,
+    ) -> Result<(u16, String), ServiceError> {
+        let token = self.tokens.access(user_id, net, None).await?;
+        let answer = match net.carry(request, &token).await {
+            Ok((401, _)) => {
+                let renewed = self.tokens.access(user_id, net, Some(&token)).await?;
+                net.carry(request, &renewed).await
             }
             answer => answer,
         };
@@ -151,30 +149,29 @@ impl Service {
         Ok(answer?)
     }
 
+    /// Sends what was changed here, then brings what was changed elsewhere.
     async fn sync(&self) -> Result<(), ServiceError> {
         let _turn = self.syncing.lock().await;
         let account = self.account()?;
         let user_id = account.user_id.to_string();
         let net = Net::new(&account.server)?;
-        let mut since = self.vault.cursor()?;
-        let mut has_changes = false;
+        let epoch = self.vault.epoch();
+        let mut sync = Sync::new();
         let result = loop {
-            let page = match self.get(&account, &net, &sync::path(since)).await {
-                Ok(page) => page,
+            let request = match self.vault.next_request(epoch, &mut sync) {
+                Ok(Some(request)) => request,
+                Ok(None) => break Ok(()),
                 Err(error) => break Err(error),
             };
-            match sync::apply(&self.vault, &user_id, since, page) {
-                Ok(applied) => {
-                    has_changes |= applied.has_changes;
-                    match applied.next {
-                        Some(next) => since = next,
-                        None => break Ok(()),
-                    }
-                }
-                Err(error) => break Err(error),
+            let answer = match self.ask(&user_id, &net, &request).await {
+                Ok((status, body)) => self.vault.take_answer(epoch, &mut sync, status, &body),
+                Err(error) => Err(error),
+            };
+            if let Err(error) = answer {
+                break Err(error);
             }
         };
-        if has_changes {
+        if sync.has_news() {
             self.events.emit(Event::VaultChanged);
         }
         match result {
@@ -187,10 +184,17 @@ impl Service {
         }
         result
     }
+
+    /// After a change on this device. It is stored already, so nobody waits for the server.
+    fn changed(self: Arc<Self>) {
+        self.events.emit(Event::VaultChanged);
+        tokio::spawn(async move { self.sync().await });
+    }
 }
 
 /// What the interface can ask for. The answers hold no secrets, except for those of
-/// [`Reveal`](requests::Reveal) and [`GetCode`](requests::GetCode).
+/// [`Reveal`](requests::Reveal), [`GetCode`](requests::GetCode) and
+/// [`GetDraft`](requests::GetDraft).
 pub mod requests {
     use oriel_crypto::WrappingKey;
     use uuid::Uuid;
@@ -204,6 +208,7 @@ pub mod requests {
     use crate::biometrics::Saved;
     use crate::bridge::Request;
     use crate::detail::ItemDetail;
+    use crate::draft::Draft;
     use crate::vault::{Code, Index};
 
     pub struct GetState;
@@ -467,6 +472,49 @@ pub mod requests {
         }
     }
 
+    /// One item with its secrets, for editing.
+    pub struct GetDraft(pub String);
+    impl Request<Service> for GetDraft {
+        type Reply = Draft;
+        async fn run(self, it: Arc<Service>) -> Result<Draft, ServiceError> {
+            it.vault.draft(&self.0)
+        }
+    }
+
+    /// Stores a new or an edited item and returns its ID. The server gets it as soon as it can be
+    /// reached.
+    pub struct Save(pub Draft);
+    impl Request<Service> for Save {
+        type Reply = String;
+        async fn run(self, it: Arc<Service>) -> Result<String, ServiceError> {
+            let id = it.vault.save(&self.0)?;
+            it.changed();
+            Ok(id)
+        }
+    }
+
+    /// Moves an item to the trash.
+    pub struct Trash(pub String);
+    impl Request<Service> for Trash {
+        type Reply = ();
+        async fn run(self, it: Arc<Service>) -> Result<(), ServiceError> {
+            it.vault.trash(&self.0)?;
+            it.changed();
+            Ok(())
+        }
+    }
+
+    /// Takes an item out of the trash.
+    pub struct Restore(pub String);
+    impl Request<Service> for Restore {
+        type Reply = ();
+        async fn run(self, it: Arc<Service>) -> Result<(), ServiceError> {
+            it.vault.restore(&self.0)?;
+            it.changed();
+            Ok(())
+        }
+    }
+
     pub struct GetCode(pub String);
     impl Request<Service> for GetCode {
         type Reply = Code;
@@ -491,7 +539,7 @@ pub mod requests {
         }
     }
 
-    /// Brings the changes of the server. Emits [`Event::VaultChanged`] if there were any.
+    /// Sends our changes and brings those of the server. Emits [`Event::VaultChanged`] if there were any.
     pub struct Sync;
     impl Request<Service> for Sync {
         type Reply = ();

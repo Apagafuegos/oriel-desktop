@@ -1,14 +1,15 @@
 //! The open vault: its places, the items of one of them, and one item.
 
+use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Duration;
 
 use oriel_services::requests::{DeclineBiometrics, GetBiometrics, GetIndex, TurnOnBiometrics};
-use oriel_services::{BiometricSetup, Index, ItemSummary, Search, ServiceError};
+use oriel_services::{BiometricSetup, Draft, Index, ItemKind, ItemSummary, Search, ServiceError};
 use oriel_ui::gpui::prelude::*;
 use oriel_ui::gpui::{
-    AnyElement, Context, Entity, EventEmitter, FocusHandle, Role, ScrollHandle, ScrollStrategy,
-    SharedString, Task, UniformListScrollHandle, Window, div, px, uniform_list,
+    AnyElement, App, Context, Entity, EventEmitter, FocusHandle, Role, ScrollHandle,
+    ScrollStrategy, SharedString, Task, UniformListScrollHandle, Window, div, px, uniform_list,
 };
 use oriel_ui::{
     Button, ButtonKind, IconButton, InputEvent, InputState, Moves, Px, Scrollbar, TextField,
@@ -16,15 +17,16 @@ use oriel_ui::{
 };
 
 use super::detail::{Detail, DetailEvent};
+use super::form::{FormEvent, ItemForm};
 use super::look::{copy_label, main_field, short_labels, signs, tile_of};
-use super::nav::{NARROW_RAIL, Nav, Place, RAIL};
+use super::nav::{KINDS, NARROW_RAIL, Nav, Place, RAIL, icon_of, type_name};
 use super::settings::{Changed, Settings};
 use crate::Services;
-use crate::copying::{Copying, LookAt, Told};
+use crate::copying::{Copying, LookAt, Told, keys};
 use crate::texts::{Message, Text, count, error_text, field_label, m, t};
 use oriel_ui::keymap::{
-    CopyCode, CopyPassword, CopyUsername, FocusSearch, GoBack, LockVault, OpenItem, SelectNext,
-    SelectPrevious,
+    CopyCode, CopyPassword, CopyUsername, EditItem, FocusSearch, GoBack, LockVault, NewItem,
+    OpenItem, SaveItem, SelectNext, SelectPrevious,
 };
 
 /// Below this, the rail shows only icons.
@@ -41,6 +43,15 @@ const TOLD_FOR: Duration = Duration::from_secs(4);
 pub struct SignInAgain;
 impl EventEmitter<SignInAgain> for Workspace {}
 
+/// What is in the place of the item.
+enum Adding {
+    No,
+    /// The user chooses what to add.
+    Kind,
+    /// Also for changing an item.
+    Form(Entity<ItemForm>),
+}
+
 pub struct Workspace {
     services: Services,
     copying: Entity<Copying>,
@@ -54,6 +65,9 @@ pub struct Workspace {
     rows: Vec<usize>,
     selected: Option<String>,
     detail: Option<Entity<Detail>>,
+    adding: Adding,
+    /// An item that was just saved, to be shown once the list has it.
+    wanted: Option<String>,
     /// Matters only where there is room for one pane.
     is_item_open: bool,
     focus: FocusHandle,
@@ -128,6 +142,8 @@ impl Workspace {
             rows: Vec::new(),
             selected: None,
             detail: None,
+            adding: Adding::No,
+            wanted: None,
             is_item_open: false,
             focus: cx.focus_handle(),
             list_focus: cx.focus_handle(),
@@ -281,7 +297,12 @@ impl Workspace {
                         if !this.place.is_in(&this.index) {
                             this.place = Place::All;
                         }
+                        this.show_wanted(window, cx);
                         this.fill(window, cx);
+                        if let Adding::Form(form) = &this.adding {
+                            let index = this.index.clone();
+                            form.update(cx, |it, cx| it.set_index(index, cx));
+                        }
                         let selected = this.selected.as_deref();
                         if let (Some(detail), Some(item)) =
                             (&this.detail, selected.and_then(|it| this.item(it)))
@@ -317,10 +338,153 @@ impl Workspace {
         {
             let first = self.rows.first().map(|it| self.index.items[*it].id.clone());
             self.scroll.scroll_to_item(0, ScrollStrategy::Top);
-            self.is_item_open = false;
+            // A form stays, whatever happens to the list beside it.
+            self.is_item_open &= matches!(self.adding, Adding::Form(_));
             self.select(first, window, cx);
         }
         cx.notify();
+    }
+
+    /// Goes to the item that was just saved.
+    fn show_wanted(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(id) = self.wanted.take() else { return };
+        let Some(item) = self.item(&id) else { return };
+        if !self.place.has(item) {
+            self.place = Place::All;
+        }
+        self.query.update(cx, |it, cx| it.set_value("", window, cx));
+        self.select(Some(id.clone()), window, cx);
+        self.fill(window, cx);
+        self.is_item_open = true;
+        let mut rows = self.rows.iter();
+        if let Some(at) = rows.position(|it| self.index.items[*it].id == id) {
+            self.scroll.scroll_to_item(at, ScrollStrategy::Nearest);
+        }
+    }
+
+    /// Does something that takes the place of the form. Asks first if that loses changes.
+    fn leave(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+        then: impl Fn(&mut Self, &mut Window, &mut Context<Self>) + 'static,
+    ) {
+        let Adding::Form(form) = &self.adding else {
+            self.adding = Adding::No;
+            return then(self, window, cx);
+        };
+        let this = cx.entity().downgrade();
+        let then = Rc::new(move |window: &mut Window, cx: &mut App| {
+            let _ = this.update(cx, |this, cx| then(this, window, cx));
+        });
+        form.update(cx, |it, cx| it.leave(then, window, cx));
+        self.is_item_open = true;
+        cx.notify();
+    }
+
+    fn open_form(&mut self, draft: Draft, window: &mut Window, cx: &mut Context<Self>) {
+        let (services, index) = (self.services.clone(), self.index.clone());
+        let form = cx.new(|cx| ItemForm::new(services, index, draft, window, cx));
+        cx.subscribe_in(&form, window, |this, _, event, window, cx| {
+            this.adding = Adding::No;
+            this.rest(window, cx);
+            match event {
+                FormEvent::Saved(id) => {
+                    this.wanted = Some(id.clone());
+                    this.load(window, cx);
+                }
+                // In a narrow window, there may be no item behind the form.
+                FormEvent::Closed => this.is_item_open &= this.detail.is_some(),
+            }
+            cx.notify();
+        })
+        .detach();
+        self.adding = Adding::Form(form);
+        self.is_item_open = true;
+        cx.notify();
+    }
+
+    /// Adds an item. In a place of one kind, it is of that kind.
+    fn add(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.leave(window, cx, |this, window, cx| {
+            if this.settings.is_some() {
+                this.go(Place::All, window, cx);
+            }
+            if let Place::Kind(kind) = this.place.clone() {
+                return this.add_kind(&kind, window, cx);
+            }
+            this.adding = Adding::Kind;
+            this.is_item_open = true;
+            window.focus(&this.focus, cx);
+            cx.notify();
+        });
+    }
+
+    fn add_kind(&mut self, kind: &ItemKind, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(mut draft) = Draft::new(kind) else {
+            return;
+        };
+        if let Place::Folder(id) = &self.place {
+            draft.item.folder_id = Some(id.clone());
+        }
+        self.open_form(draft, window, cx);
+    }
+
+    /// What the user can add.
+    fn kinds(&self, cx: &mut Context<Self>) -> AnyElement {
+        let it = palette(cx);
+        let kinds = KINDS.iter().enumerate().map(|(at, (kind, ..))| {
+            div()
+                .id(("add", at))
+                .role(Role::Button)
+                .aria_label(type_name(kind))
+                .flex()
+                .items_center()
+                .gap(u(space::X3))
+                .w(u(Px(200.0)))
+                .p(u(space::X4))
+                .rounded(u(radius::LG))
+                .border_1()
+                .border_color(it.border_divider)
+                .bg(it.surface_raised)
+                .typeset(&typography::BODY_STRONG)
+                .tab_index(0)
+                .cursor_pointer()
+                .hover(move |this| this.bg(it.surface_subtle))
+                .focus_visible(move |this| {
+                    this.shadow(oriel_ui::focus_ring(it.focus, it.surface_base))
+                })
+                .child(icon(icon_of(kind), it.text_muted))
+                .child(div().flex_1().min_w_0().child(type_name(kind)))
+                .on_click(cx.listener(move |this, _, window, cx| this.add_kind(kind, window, cx)))
+        });
+        let title = div()
+            .flex()
+            .items_center()
+            .gap(u(space::X3))
+            .child(
+                div()
+                    .id("add-title")
+                    .role(Role::Heading)
+                    .typeset(&typography::HEADING)
+                    .flex_1()
+                    .child(t(Text::ItemNew)),
+            )
+            .child(
+                IconButton::new("add-close", "action.close", m(Message::ActionCancel))
+                    .on_click(cx.listener(|this, _, window, cx| this.go_back(window, cx))),
+            );
+        div()
+            .id("kinds")
+            .size_full()
+            .overflow_y_scroll()
+            .flex()
+            .flex_col()
+            .gap(u(space::X5))
+            .p(u(space::X6))
+            .child(title)
+            .child(div().flex().flex_wrap().gap(u(space::X3)).children(kinds))
+            .into_any_element()
     }
 
     fn item(&self, id: &str) -> Option<&ItemSummary> {
@@ -338,6 +502,7 @@ impl Workspace {
             let detail = cx.new(|cx| Detail::new(services, copying, item, index, window, cx));
             cx.subscribe_in(&detail, window, |this, _, event, window, cx| match event {
                 DetailEvent::Back => this.go_back(window, cx),
+                DetailEvent::Edit(draft) => this.open_form((**draft).clone(), window, cx),
                 DetailEvent::Show => {
                     this.is_item_open = true;
                     cx.notify();
@@ -363,7 +528,9 @@ impl Workspace {
         if let Some(at) = self.rows.get(next) {
             let id = self.index.items[*at].id.clone();
             self.scroll.scroll_to_item(next, ScrollStrategy::Nearest);
-            self.select(Some(id), window, cx);
+            self.leave(window, cx, move |this, window, cx| {
+                this.select(Some(id.clone()), window, cx);
+            });
         }
     }
 
@@ -390,6 +557,16 @@ impl Workspace {
     }
 
     fn go_back(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        match &self.adding {
+            Adding::No => {}
+            Adding::Form(_) => return self.leave(window, cx, |_, _, _| ()),
+            Adding::Kind => {
+                self.adding = Adding::No;
+                self.is_item_open = false;
+                self.rest(window, cx);
+                return cx.notify();
+            }
+        }
         if self.settings.is_some() {
             self.go(Place::All, window, cx);
         }
@@ -404,8 +581,24 @@ impl Workspace {
     }
 
     #[cfg(test)]
+    pub fn form(&self) -> Option<Entity<ItemForm>> {
+        match &self.adding {
+            Adding::Form(form) => Some(form.clone()),
+            _ => None,
+        }
+    }
+
+    #[cfg(test)]
     pub fn is_offering(&self) -> bool {
         self.setup.is_some_and(|it| it.is_offered)
+    }
+    #[cfg(test)]
+    pub fn has_form(&self) -> bool {
+        matches!(self.adding, Adding::Form(_))
+    }
+    #[cfg(test)]
+    pub fn selected(&self) -> Option<Entity<Detail>> {
+        self.detail.clone()
     }
     #[cfg(test)]
     pub fn settings(&self) -> Option<Entity<Settings>> {
@@ -432,7 +625,7 @@ impl Workspace {
     }
 
     fn copy(&self, fields: &[&str], window: &mut Window, cx: &mut Context<Self>) {
-        if let Some(detail) = &self.detail {
+        if let (Some(detail), Adding::No) = (&self.detail, &self.adding) {
             detail.update(cx, |it, cx| it.copy_first(fields, window, cx));
         }
     }
@@ -440,10 +633,15 @@ impl Workspace {
     fn row(&self, at: usize, has_keys: bool, cx: &Context<Self>) -> Option<AnyElement> {
         let item: &ItemSummary = self.index.items.get(*self.rows.get(at)?)?;
         let it = palette(cx);
-        let is_selected = self.selected.as_ref() == Some(&item.id);
+        let is_adding = match &self.adding {
+            Adding::No => false,
+            Adding::Kind => true,
+            Adding::Form(form) => form.read(cx).is_new(),
+        };
+        let is_selected = !is_adding && self.selected.as_ref() == Some(&item.id);
         let id = item.id.clone();
         let subtitle = item.subtitle.clone().filter(|it| !it.is_empty());
-        let is_copyable = main_field(&item.kind).is_some();
+        let is_copyable = main_field(&item.kind).is_some() && item.deleted_at.is_none();
         let labels = short_labels(item, &self.index, cx).map(|it| {
             it.max_w(u(Px(112.0)))
                 // The button takes their place.
@@ -506,17 +704,20 @@ impl Workspace {
             .children(labels)
             .children(self.row_copy(at, item, cx))
             .on_click(cx.listener(move |this, _, window, cx| {
-                this.is_item_open = true;
-                this.select(Some(id.clone()), window, cx);
-                this.rest(window, cx);
-                cx.notify();
+                let id = id.clone();
+                this.leave(window, cx, move |this, window, cx| {
+                    this.is_item_open = true;
+                    this.select(Some(id.clone()), window, cx);
+                    this.rest(window, cx);
+                    cx.notify();
+                });
             }));
         Some(row.into_any_element())
     }
 
     /// Copies what the item is mostly for. Appears under the pointer.
     fn row_copy(&self, at: usize, item: &ItemSummary, cx: &Context<Self>) -> Option<AnyElement> {
-        let field = main_field(&item.kind)?;
+        let field = main_field(&item.kind).filter(|_| item.deleted_at.is_none())?;
         let is_done = self.copying.read(cx).is_done(&item.id, field);
         let image = if is_done {
             "action.copied"
@@ -681,7 +882,11 @@ impl Render for Workspace {
             self.setup.is_some(),
             self.places.clone(),
             move |place, window, cx| {
-                let _ = this.update(cx, |this, cx| this.go(place, window, cx));
+                let _ = this.update(cx, |this, cx| {
+                    this.leave(window, cx, move |this, window, cx| {
+                        this.go(place.clone(), window, cx);
+                    });
+                });
             },
             |_, window, cx| window.dispatch_action(Box::new(LockVault), cx),
         )
@@ -720,13 +925,25 @@ impl Render for Workspace {
             .child(
                 div()
                     .key_context("Search")
+                    .flex()
                     .flex_none()
+                    .items_center()
+                    .gap(u(space::X2))
                     .p(u(space::X3))
                     .pb(u(space::X1))
                     .child(
                         TextField::new(&self.query, t(Text::SearchLabel))
                             .label_hidden()
                             .leading(icon("action.search", it.text_muted)),
+                    )
+                    .child(
+                        IconButton::new("new-item", "action.add", t(Text::ItemNew))
+                            .keys(keys("N", cx))
+                            .size(u(Px(40.0)))
+                            .border_1()
+                            .border_color(it.border_control)
+                            .bg(it.surface_raised)
+                            .on_click(cx.listener(|this, _, window, cx| this.add(window, cx))),
                     ),
             )
             .child(self.list(cx))
@@ -738,8 +955,10 @@ impl Render for Workspace {
             .flex_1()
             .min_w_0()
             .h_full()
-            .map(|this| match &self.detail {
-                Some(detail) => {
+            .map(|this| match (&self.adding, &self.detail) {
+                (Adding::Form(form), _) => this.child(form.clone()),
+                (Adding::Kind, _) => this.child(self.kinds(cx)),
+                (Adding::No, Some(detail)) => {
                     detail.update(cx, |it, _| it.can_go_back = !has_two_panes);
                     // At a larger scale, the panes beside it take more of the window.
                     let scale = f32::from(window.rem_size()) / 16.0;
@@ -749,7 +968,7 @@ impl Render for Workspace {
                     detail.update(cx, |it, _| it.is_wide = width >= DETAIL_WIDE);
                     this.child(detail.clone())
                 }
-                None => this.flex().items_center().justify_center().child(mark(
+                (Adding::No, None) => this.flex().items_center().justify_center().child(mark(
                     Px(96.0),
                     it.border_divider,
                     it.border_divider,
@@ -766,6 +985,12 @@ impl Render for Workspace {
                 if this.settings.is_some() {
                     this.go(Place::All, window, cx);
                 }
+                // In a narrow window, the form would vanish with its changes.
+                if matches!(this.adding, Adding::Form(_))
+                    && window.viewport_size().width < px(TWO_PANES)
+                {
+                    return;
+                }
                 this.is_item_open = false;
                 this.query.update(cx, |it, cx| it.focus(window, cx));
                 cx.notify();
@@ -781,6 +1006,17 @@ impl Render for Workspace {
                     this.rest(window, cx);
                 }
                 cx.notify();
+            }))
+            .on_action(cx.listener(|this, _: &NewItem, window, cx| this.add(window, cx)))
+            .on_action(cx.listener(|this, _: &EditItem, window, cx| {
+                if let (Some(detail), Adding::No) = (&this.detail, &this.adding) {
+                    detail.update(cx, |it, cx| it.edit(window, cx));
+                }
+            }))
+            .on_action(cx.listener(|this, _: &SaveItem, window, cx| {
+                if let Adding::Form(form) = &this.adding {
+                    form.update(cx, |it, cx| it.save(window, cx));
+                }
             }))
             .on_action(cx.listener(|this, _: &CopyUsername, window, cx| {
                 this.copy(&["username", "email", "cardholder_name"], window, cx);

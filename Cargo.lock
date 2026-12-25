@@ -5105,9 +5105,26 @@ dependencies = [
 ]
 
 [[package]]
+name = "oriel-client"
+version = "0.6.0"
+source = "git+https://github.com/Apagafuegos/oriel-core?tag=v0.6.0#0b193a37e311ce6112ae83b218ee11d137b0f218"
+dependencies = [
+ "base64ct",
+ "getrandom 0.4.4",
+ "oriel-crypto",
+ "oriel-domain",
+ "oriel-store",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.24",
+ "url",
+ "zeroize",
+]
+
+[[package]]
 name = "oriel-crypto"
-version = "0.5.0"
-source = "git+https://github.com/Apagafuegos/oriel-core?tag=v0.5.0#3270c4860e8fa8de2e03538606b3ed45f69b3051"
+version = "0.6.0"
+source = "git+https://github.com/Apagafuegos/oriel-core?tag=v0.6.0#0b193a37e311ce6112ae83b218ee11d137b0f218"
 dependencies = [
  "argon2",
  "blake2",
@@ -5134,8 +5151,8 @@ dependencies = [
 
 [[package]]
 name = "oriel-domain"
-version = "0.5.0"
-source = "git+https://github.com/Apagafuegos/oriel-core?tag=v0.5.0#3270c4860e8fa8de2e03538606b3ed45f69b3051"
+version = "0.6.0"
+source = "git+https://github.com/Apagafuegos/oriel-core?tag=v0.6.0#0b193a37e311ce6112ae83b218ee11d137b0f218"
 dependencies = [
  "aes",
  "argon2",
@@ -5178,13 +5195,14 @@ version = "0.1.0"
 dependencies = [
  "base64 0.22.1",
  "nucleo",
+ "oriel-client",
  "oriel-crypto",
  "oriel-domain",
  "oriel-platform",
- "oriel-store",
  "reqwest",
  "serde",
  "serde_json",
+ "sha2 0.11.3",
  "tempfile",
  "thiserror 2.0.24",
  "tokio",
@@ -5195,8 +5213,8 @@ dependencies = [
 
 [[package]]
 name = "oriel-store"
-version = "0.5.0"
-source = "git+https://github.com/Apagafuegos/oriel-core?tag=v0.5.0#3270c4860e8fa8de2e03538606b3ed45f69b3051"
+version = "0.6.0"
+source = "git+https://github.com/Apagafuegos/oriel-core?tag=v0.6.0#0b193a37e311ce6112ae83b218ee11d137b0f218"
 dependencies = [
  "oriel-crypto",
  "oriel-domain",
