@@ -11,7 +11,8 @@ use oriel_services::requests::{Confirm, Save};
 use oriel_services::{Draft, Index, InputKind, PublicKey, Secret, ServiceError};
 use oriel_ui::gpui::prelude::*;
 use oriel_ui::gpui::{
-    AnyElement, Context, Div, Entity, EventEmitter, Role, ScrollHandle, SharedString, Window, div,
+    AnyElement, Context, Div, Entity, EventEmitter, Point, Role, ScrollHandle, SharedString,
+    Window, div,
 };
 use oriel_ui::{
     Button, ButtonKind, Checkbox, Choices, IconButton, InputEvent, InputState, Px, Scrollbar,
@@ -318,11 +319,11 @@ impl ItemForm {
         };
         cx.notify();
         if self.name_error {
-            self.scroll.scroll_to_item(0);
+            self.scroll.set_offset(Point::default());
             return self.name.update(cx, |it, cx| it.focus(window, cx));
         }
         if self.key_error {
-            self.scroll.scroll_to_item(0);
+            self.scroll.set_offset(Point::default());
             let key = self.inputs.iter().find(|it| it.name == "public_key");
             if let Some(State::Lines(key)) = key.map(|it| it.state.clone()) {
                 key.update(cx, |it, cx| it.focus(window, cx));
@@ -425,7 +426,7 @@ impl ItemForm {
     }
 
     /// Closing it again brings back what was there, unless the user has typed something else.
-    fn toggle_generator(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub fn toggle_generator(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(field) = self.password_field() else {
             return;
         };

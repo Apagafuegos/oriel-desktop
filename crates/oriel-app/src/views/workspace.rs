@@ -581,6 +581,14 @@ impl Workspace {
     }
 
     #[cfg(test)]
+    pub fn form(&self) -> Option<Entity<ItemForm>> {
+        match &self.adding {
+            Adding::Form(form) => Some(form.clone()),
+            _ => None,
+        }
+    }
+
+    #[cfg(test)]
     pub fn is_offering(&self) -> bool {
         self.setup.is_some_and(|it| it.is_offered)
     }

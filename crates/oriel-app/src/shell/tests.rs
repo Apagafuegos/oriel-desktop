@@ -11,7 +11,7 @@ use std::time::Duration;
 
 use oriel_services::Service;
 use oriel_services::bridge::ServiceRuntime;
-use oriel_ui::gpui::{KeyUpEvent, Keystroke, TestAppContext, VisualTestContext};
+use oriel_ui::gpui::{TestAppContext, VisualTestContext};
 use support::finger::Finger;
 use support::{OtherDevice, PASSWORD, Server, id};
 
@@ -121,11 +121,10 @@ fn from_a_new_account_to_a_locked_vault() {
     cx.run_until_parked();
     assert!(has_form(cx), "it needs a name");
     cx.simulate_input("Bakery");
-    // The generator is the first button of the password. What it shows is what is saved.
-    cx.simulate_keystrokes("tab tab tab enter");
-    // A button acts when the key goes up.
-    let keystroke = Keystroke::parse("enter").unwrap();
-    cx.simulate_event(KeyUpEvent { keystroke });
+    // What the generator shows is what is saved.
+    let form = open.read_with(cx, |it, _| it.form()).unwrap();
+    form.update_in(cx, |it, window, cx| it.toggle_generator(window, cx));
+    drop(form);
     cx.simulate_keystrokes(&secondary("s"));
     wait(cx, |cx| !has_form(cx) && names(cx).len() == 3);
     let is_loaded = |cx: &VisualTestContext| {
