@@ -161,6 +161,7 @@ pub struct Choices {
     label: SharedString,
     options: Vec<SharedString>,
     chosen: Option<usize>,
+    is_label_hidden: bool,
     on_choose: OnChoose,
 }
 
@@ -179,8 +180,16 @@ impl Choices {
             label: label.into(),
             options,
             chosen,
+            is_label_hidden: false,
             on_choose: Rc::new(on_choose),
         }
+    }
+
+    /// Only for people who cannot see that the options say it already.
+    #[must_use]
+    pub const fn label_hidden(mut self) -> Self {
+        self.is_label_hidden = true;
+        self
     }
 }
 
@@ -234,12 +243,14 @@ impl RenderOnce for Choices {
             .flex_col()
             .w_full()
             .gap(u(space::X1))
-            .child(
-                div()
-                    .typeset(&typography::LABEL)
-                    .text_color(it.text_muted)
-                    .child(self.label),
-            )
+            .when(!self.is_label_hidden, |this| {
+                this.child(
+                    div()
+                        .typeset(&typography::LABEL)
+                        .text_color(it.text_muted)
+                        .child(self.label),
+                )
+            })
             .child(div().flex().flex_wrap().gap(u(space::X2)).children(options))
     }
 }

@@ -69,8 +69,11 @@ struct Custom {
     is_shown: bool,
 }
 
-/// Makes passwords while the form is open.
+/// Makes passwords while the form is open. The field always has what it shows, so that saving never
+/// stores another one.
 struct Generator {
+    /// What was in the field before.
+    before: Secret,
     is_passphrase: bool,
     length: usize,
     words: usize,
@@ -81,8 +84,9 @@ struct Generator {
 }
 
 impl Generator {
-    fn new() -> Self {
+    fn new(before: Secret) -> Self {
         let mut this = Self {
+            before,
             is_passphrase: false,
             length: 20,
             words: 6,
@@ -318,6 +322,11 @@ impl ItemForm {
             return self.name.update(cx, |it, cx| it.focus(window, cx));
         }
         if self.key_error {
+            self.scroll.scroll_to_item(0);
+            let key = self.inputs.iter().find(|it| it.name == "public_key");
+            if let Some(State::Lines(key)) = key.map(|it| it.state.clone()) {
+                key.update(cx, |it, cx| it.focus(window, cx));
+            }
             return;
         }
         self.is_busy = true;
@@ -384,17 +393,50 @@ impl ItemForm {
         cx.notify();
     }
 
-    fn use_generated(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(generator) = self.generator.take() else {
+    fn password_field(&self) -> Option<Entity<InputState>> {
+        let input = self.inputs.iter().find(|it| it.name == "password")?;
+        match &input.state {
+            State::Line(state) => Some(state.clone()),
+            State::Lines(_) => None,
+        }
+    }
+
+    fn fill_password(&self, value: &Secret, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(field) = self.password_field() {
+            let value = value.as_str().to_owned();
+            field.update(cx, |it, cx| it.set_value(value, window, cx));
+        }
+    }
+
+    /// Makes another password after `change`.
+    fn generate(
+        &mut self,
+        change: impl FnOnce(&mut Generator),
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(it) = &mut self.generator {
+            change(it);
+            it.again();
+            let value = it.value.clone();
+            self.fill_password(&value, window, cx);
+        }
+        cx.notify();
+    }
+
+    /// Closing it again brings back what was there, unless the user has typed something else.
+    fn toggle_generator(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(field) = self.password_field() else {
             return;
         };
-        let input = self.inputs.iter_mut().find(|it| it.name == "password");
-        if let Some(input) = input
-            && let State::Line(state) = &input.state
-        {
-            state.update(cx, |it, cx| {
-                it.set_value(generator.value.as_str().to_owned(), window, cx);
-            });
+        let now = Secret::new(field.read(cx).value().to_string());
+        if let Some(it) = self.generator.take() {
+            if now.as_str() == it.value.as_str() {
+                self.fill_password(&it.before, window, cx);
+            }
+        } else {
+            self.generator = Some(Generator::new(now));
+            self.generate(|_| {}, window, cx);
         }
         cx.notify();
     }
@@ -404,25 +446,17 @@ impl ItemForm {
         let made = self.generator.as_ref()?;
         let change = |run: fn(&mut Generator, usize)| {
             let this = cx.entity().downgrade();
-            move |at: usize, _: &mut Window, cx: &mut oriel_ui::gpui::App| {
+            move |at: usize, window: &mut Window, cx: &mut oriel_ui::gpui::App| {
                 let _ = this.update(cx, |this, cx| {
-                    if let Some(it) = &mut this.generator {
-                        run(it, at);
-                        it.again();
-                    }
-                    cx.notify();
+                    this.generate(|it| run(it, at), window, cx);
                 });
             }
         };
         let toggle = |id: &'static str, text, is_on, run: fn(&mut Generator, bool)| {
             let this = cx.entity().downgrade();
-            Checkbox::new(id, t(text), is_on, move |is_on, _, cx| {
+            Checkbox::new(id, t(text), is_on, move |is_on, window, cx| {
                 let _ = this.update(cx, |this, cx| {
-                    if let Some(it) = &mut this.generator {
-                        run(it, is_on);
-                        it.again();
-                    }
-                    cx.notify();
+                    this.generate(|it| run(it, is_on), window, cx);
                 });
             })
         };
@@ -470,7 +504,8 @@ impl ItemForm {
             vec![t(Text::GeneratorPassword), t(Text::GeneratorPassphrase)],
             Some(usize::from(made.is_passphrase)),
             change(|it, at| it.is_passphrase = at == 1),
-        );
+        )
+        .label_hidden();
         let value = div()
             .flex()
             .items_center()
@@ -483,34 +518,30 @@ impl ItemForm {
                     .child(made.value.as_str().to_owned()),
             )
             .child(
-                IconButton::new("again", "action.generate", t(Text::GeneratorAgain)).on_click(
+                IconButton::new("again", "state.syncing", t(Text::GeneratorAgain))
+                    .on_click(cx.listener(|this, _, window, cx| this.generate(|_| {}, window, cx))),
+            );
+        let panel = div()
+            .id("generator")
+            .role(Role::Group)
+            .aria_label(t(Text::GeneratorTitle))
+            .flex()
+            .flex_col()
+            .gap(u(space::X4))
+            .p(u(space::X4))
+            .rounded(u(radius::LG))
+            .bg(it.surface_subtle)
+            .child(value)
+            .child(style)
+            .children(options)
+            .child(div().flex().child(
+                Button::new("use", t(Text::GeneratorUse), ButtonKind::Secondary).on_click(
                     cx.listener(|this, _, _, cx| {
-                        if let Some(it) = &mut this.generator {
-                            it.again();
-                        }
+                        this.generator = None;
                         cx.notify();
                     }),
                 ),
-            );
-        let panel =
-            div()
-                .id("generator")
-                .role(Role::Group)
-                .aria_label(t(Text::GeneratorTitle))
-                .flex()
-                .flex_col()
-                .gap(u(space::X4))
-                .p(u(space::X4))
-                .rounded(u(radius::LG))
-                .bg(it.surface_subtle)
-                .child(value)
-                .child(style)
-                .children(options)
-                .child(div().flex().child(
-                    Button::new("use", t(Text::GeneratorUse), ButtonKind::Secondary).on_click(
-                        cx.listener(|this, _, window, cx| this.use_generated(window, cx)),
-                    ),
-                ));
+            ));
         Some(panel.into_any_element())
     }
 
@@ -530,12 +561,8 @@ impl ItemForm {
                     .when(input.name == "password", |this| {
                         this.child(
                             IconButton::new("generate", "action.generate", t(Text::GeneratorTitle))
-                                .on_click(cx.listener(|this, _, _, cx| {
-                                    this.generator = match this.generator {
-                                        Some(_) => None,
-                                        None => Some(Generator::new()),
-                                    };
-                                    cx.notify();
+                                .on_click(cx.listener(|this, _, window, cx| {
+                                    this.toggle_generator(window, cx);
                                 })),
                         )
                     })
@@ -840,7 +867,7 @@ impl ItemForm {
                     .on_click(cx.listener(|this, _, window, cx| this.discard(window, cx))),
             )
             .child(
-                Button::new("stay", m(Message::ActionCancel), ButtonKind::Quiet).on_click(
+                Button::new("stay", t(Text::EditKeepEditing), ButtonKind::Quiet).on_click(
                     cx.listener(|this, _, _, cx| {
                         this.leaving = None;
                         cx.notify();

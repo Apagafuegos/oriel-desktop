@@ -235,6 +235,11 @@ impl Detail {
     }
 
     #[cfg(test)]
+    pub fn id(&self) -> &str {
+        &self.summary.id
+    }
+
+    #[cfg(test)]
     pub fn is_loaded(&self) -> bool {
         self.item.is_some()
     }
@@ -293,7 +298,7 @@ impl Detail {
                     .flex_wrap()
                     .gap(u(space::X2))
                     .child(
-                        Button::new("delete-yes", t(Text::ItemDelete), ButtonKind::Danger)
+                        Button::new("delete-yes", t(Text::ItemToTrash), ButtonKind::Danger)
                             .on_click(cx.listener(|this, _, _, cx| this.move_item(cx))),
                     )
                     .child(
@@ -529,7 +534,7 @@ impl Detail {
                         )
                     })
                     .child(
-                        IconButton::new("delete", "vault.trash", t(Text::ItemDelete)).on_click(
+                        IconButton::new("delete", "vault.trash", t(Text::ItemToTrash)).on_click(
                             cx.listener(|this, _, _, cx| {
                                 this.is_deleting = !this.is_deleting;
                                 this.scroll.set_offset(Default::default());

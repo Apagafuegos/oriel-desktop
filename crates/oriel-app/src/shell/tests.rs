@@ -11,7 +11,7 @@ use std::time::Duration;
 
 use oriel_services::Service;
 use oriel_services::bridge::ServiceRuntime;
-use oriel_ui::gpui::{TestAppContext, VisualTestContext};
+use oriel_ui::gpui::{KeyUpEvent, Keystroke, TestAppContext, VisualTestContext};
 use support::finger::Finger;
 use support::{OtherDevice, PASSWORD, Server, id};
 
@@ -121,6 +121,11 @@ fn from_a_new_account_to_a_locked_vault() {
     cx.run_until_parked();
     assert!(has_form(cx), "it needs a name");
     cx.simulate_input("Bakery");
+    // The generator is the first button of the password. What it shows is what is saved.
+    cx.simulate_keystrokes("tab tab tab enter");
+    // A button acts when the key goes up.
+    let keystroke = Keystroke::parse("enter").unwrap();
+    cx.simulate_event(KeyUpEvent { keystroke });
     cx.simulate_keystrokes(&secondary("s"));
     wait(cx, |cx| !has_form(cx) && names(cx).len() == 3);
     let is_loaded = |cx: &VisualTestContext| {
@@ -129,6 +134,17 @@ fn from_a_new_account_to_a_locked_vault() {
         })
     };
     wait(cx, |cx| is_loaded(cx));
+
+    let password = |cx: &mut VisualTestContext| {
+        let id = open.read_with(cx, |it, cx| it.selected().unwrap().read(cx).id().to_owned());
+        let draft = runtime
+            .handle()
+            .call(oriel_services::requests::GetDraft(id));
+        cx.executor().allow_parking();
+        let mut draft = cx.foreground_executor().block_test(draft).unwrap();
+        draft.text("password").as_str().to_owned()
+    };
+    assert_eq!(password(cx).len(), 20);
 
     // Changes are not lost by accident.
     cx.simulate_keystrokes(&secondary("e"));
