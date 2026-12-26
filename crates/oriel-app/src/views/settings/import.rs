@@ -6,7 +6,7 @@ use oriel_services::requests::{CancelImport, DeleteFile, Import, ReadImport};
 use oriel_services::{Found, Secret, ServiceError};
 use oriel_ui::gpui::prelude::*;
 use oriel_ui::gpui::{
-    AnyElement, Context, Entity, ExternalPaths, PathPromptOptions, Role, SharedString,
+    AnyElement, App, Context, Entity, ExternalPaths, PathPromptOptions, Role, SharedString,
     Subscription, Window, div,
 };
 use oriel_ui::{
@@ -26,8 +26,13 @@ enum Step {
     /// The file was exported with a password.
     Password,
     Preview(Found),
-    /// How many items are new. Whether anybody can read the file.
-    Done(usize, bool),
+    Done {
+        count: usize,
+        /// Whether anybody can read the file.
+        is_readable: bool,
+        /// What is only in the file.
+        lost: Vec<String>,
+    },
     Deleted(usize),
 }
 
@@ -177,13 +182,23 @@ impl ImportCard {
         self.is_busy = true;
         self.error = None;
         cx.notify();
+        let lost = match &self.step {
+            Step::Preview(found) => found.lost.clone(),
+            _ => Vec::new(),
+        };
         let answer = self.services.call(Import);
         cx.spawn(async move |this, cx| {
             let answer = answer.await;
             let _ = this.update(cx, |this, cx| {
                 this.is_busy = false;
                 match answer {
-                    Ok(count) => this.step = Step::Done(count, !this.has_password),
+                    Ok(count) => {
+                        this.step = Step::Done {
+                            count,
+                            is_readable: !this.has_password,
+                            lost,
+                        };
+                    }
                     Err(error) => {
                         this.step = Step::Choose;
                         this.error = Some(error_text(error));
@@ -242,18 +257,16 @@ impl ImportCard {
             .on_click(cx.listener(|this, _, window, cx| this.cancel(window, cx)))
     }
 
+    fn file_name(&self, cx: &Context<Self>) -> AnyElement {
+        let name = self.path.file_name().unwrap_or_default();
+        div()
+            .typeset(&typography::CAPTION)
+            .text_color(palette(cx).text_muted)
+            .child(name.to_string_lossy().into_owned())
+            .into_any_element()
+    }
+
     fn preview(&self, found: &Found, cx: &Context<Self>) -> Vec<AnyElement> {
-        let color = palette(cx).text_muted;
-        let row = |label: SharedString, count: usize, is_new: bool| {
-            div()
-                .flex()
-                .justify_between()
-                .gap(u(space::X3))
-                .typeset(&typography::BODY)
-                .when(!is_new, |this| this.text_color(color))
-                .child(label)
-                .child(count.to_string())
-        };
         let kinds = found.kinds.iter();
         let rows = div()
             .id("found")
@@ -261,21 +274,12 @@ impl ImportCard {
             .flex()
             .flex_col()
             .gap(u(space::X1))
-            .children(kinds.map(|(kind, count)| row(kind_name(kind), *count, true)))
+            .child(self.file_name(cx))
+            .children(kinds.map(|(kind, count)| row(kind_name(kind), *count, true, cx)))
             .when(found.known > 0, |this| {
-                this.child(row(t(Text::ImportKnown), found.known, false))
+                this.child(row(t(Text::ImportKnown), found.known, false, cx))
             })
-            .when(!found.lost.is_empty(), |this| {
-                let names = found.lost.iter().map(String::as_str);
-                let names: Vec<_> = names.filter(|it| !it.is_empty()).collect();
-                this.child(row(t(Text::ImportLost), found.lost.len(), false))
-                    .child(
-                        div()
-                            .typeset(&typography::CAPTION)
-                            .text_color(color)
-                            .child(names.join(", ")),
-                    )
-            })
+            .children(lost_rows(&found.lost, cx))
             .into_any_element();
         if found.kinds.is_empty() {
             let nothing = div().child(t(Text::ImportNothing)).into_any_element();
@@ -330,19 +334,33 @@ impl ImportCard {
                 vec![field.into_any_element(), buttons.into_any_element()]
             }
             Step::Preview(found) => self.preview(found, cx),
-            Step::Done(count, is_readable) => {
+            Step::Done {
+                count,
+                is_readable,
+                lost,
+            } => {
                 let count = *count;
                 let done = div().id("imported").role(Role::Status);
                 let mut body = vec![done.child(imported(count)).into_any_element()];
-                if *is_readable {
-                    let label = t(Text::ImportDelete);
-                    let delete = Button::new("delete-file", label, ButtonKind::Danger)
-                        .on_click(cx.listener(move |this, _, _, cx| this.delete(count, cx)));
-                    body.push(div().child(t(Text::ImportLeft)).into_any_element());
-                    body.push(div().flex().child(delete).into_any_element());
-                } else {
+                body.extend(lost_rows(lost, cx));
+                if !is_readable {
                     body.push(self.chooser(cx));
+                    return body;
                 }
+                let text = if lost.is_empty() {
+                    Text::ImportLeft
+                } else {
+                    Text::ImportRescue
+                };
+                let label = t(Text::ImportDelete);
+                let delete = Button::new("delete-file", label, ButtonKind::Danger)
+                    .on_click(cx.listener(move |this, _, _, cx| this.delete(count, cx)));
+                let keep = Button::new("keep-file", t(Text::GeneratorDone), ButtonKind::Quiet)
+                    .on_click(cx.listener(|this, _, window, cx| this.cancel(window, cx)));
+                let buttons = div().flex().flex_wrap().gap(u(space::X2));
+                body.push(div().child(t(text)).into_any_element());
+                body.push(self.file_name(cx));
+                body.push(buttons.child(delete).child(keep).into_any_element());
                 body
             }
             Step::Deleted(count) => vec![
@@ -352,6 +370,33 @@ impl ImportCard {
             ],
         }
     }
+}
+
+fn row(label: SharedString, count: usize, is_new: bool, cx: &App) -> AnyElement {
+    div()
+        .flex()
+        .justify_between()
+        .gap(u(space::X3))
+        .typeset(&typography::BODY)
+        .when(!is_new, |this| this.text_color(palette(cx).text_muted))
+        .child(label)
+        .child(count.to_string())
+        .into_any_element()
+}
+
+/// How much cannot be imported, and its names.
+fn lost_rows(lost: &[String], cx: &App) -> Vec<AnyElement> {
+    if lost.is_empty() {
+        return Vec::new();
+    }
+    let names = lost.iter().map(String::as_str);
+    let names: Vec<_> = names.filter(|it| !it.is_empty()).collect();
+    let names = div()
+        .typeset(&typography::CAPTION)
+        .text_color(palette(cx).text_muted)
+        .child(names.join(", "));
+    let count = row(t(Text::ImportLost), lost.len(), false, cx);
+    vec![count, names.into_any_element()]
 }
 
 impl Render for ImportCard {

@@ -140,6 +140,7 @@ texts! {
     ImportNothing = "import.nothing",
     ImportOther = "import.other",
     ImportPassword = "import.password",
+    ImportRescue = "import.rescue",
     ImportSources = "import.sources",
     ImportTitle = "import.title",
     ImportUnknown = "import.unknown",
