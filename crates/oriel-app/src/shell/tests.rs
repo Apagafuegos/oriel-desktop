@@ -213,6 +213,19 @@ fn from_a_new_account_to_a_locked_vault() {
     wait(cx, |cx| !open.read_with(cx, |it, _| it.is_offering()));
     drop((open, settings));
 
+    // The passwords from somewhere else.
+    let open = vault(&shell, cx).unwrap();
+    let before = open.read_with(cx, |it, _| it.settings()).unwrap();
+    let import = before.read_with(cx, |it, _| it.import().clone());
+    let file = folder.path().join("export.csv");
+    std::fs::write(&file, "url,username,password\nhttps://zoo.example,jane,x\n").unwrap();
+    import.update_in(cx, |it, window, cx| it.open(file, window, cx));
+    wait(cx, |cx| import.read_with(cx, |it, _| it.found().is_some()));
+    import.update(cx, |it, cx| it.import(cx));
+    open.update_in(cx, |it, window, cx| it.go(Place::All, window, cx));
+    wait(cx, |cx| names(cx).contains(&"zoo.example".to_owned()));
+    drop((open, before, import));
+
     cx.simulate_keystrokes(&secondary("l"));
     wait(cx, |cx| is_locked(&shell, cx));
     // Nobody is asked right after locking.

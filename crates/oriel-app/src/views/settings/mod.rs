@@ -1,6 +1,7 @@
 //! Whose vault it is, and what the user can decide.
 
 mod browsers;
+mod import;
 mod quick;
 
 use oriel_services::requests::{GetState, TurnOffBiometrics, TurnOnBiometrics};
@@ -18,6 +19,7 @@ use oriel_ui::{
 };
 
 use self::browsers::BrowsersCard;
+use self::import::ImportCard;
 use self::quick::QuickCard;
 use super::eye;
 use crate::Services;
@@ -42,6 +44,7 @@ pub struct Settings {
     is_busy: bool,
     error: Option<SharedString>,
     browsers: Entity<BrowsersCard>,
+    import: Entity<ImportCard>,
     /// Not without windows, as in a test.
     quick: Option<Entity<QuickCard>>,
     _enter: Vec<Subscription>,
@@ -55,10 +58,12 @@ impl Settings {
         cx: &mut Context<Self>,
     ) -> Self {
         let browsers = cx.new(|cx| BrowsersCard::new(services.clone(), cx));
+        let import = cx.new(|cx| ImportCard::new(services.clone(), window, cx));
         let quick = windows(cx);
         let quick = quick.map(|it| cx.new(|cx| QuickCard::new(&services, it, cx)));
         let mut this = Self {
             browsers,
+            import,
             quick,
             services,
             setup,
@@ -117,6 +122,11 @@ impl Settings {
     /// The user comes from the offer and wants to turn it on.
     pub fn start(&self, window: &mut Window, cx: &mut Context<Self>) {
         self.pin.update(cx, |it, cx| it.focus(window, cx));
+    }
+
+    #[cfg(test)]
+    pub const fn import(&self) -> &Entity<ImportCard> {
+        &self.import
     }
 
     pub fn set_setup(&mut self, setup: BiometricSetup, cx: &mut Context<Self>) {
@@ -381,6 +391,7 @@ impl Render for Settings {
             )
             .children(self.account(cx))
             .when(self.has_fingerprint(), |this| this.child(section))
+            .child(self.import.clone())
             .child(self.browsers.clone())
             .children(self.quick.clone())
     }

@@ -1,4 +1,4 @@
-use oriel_client::{SyncError, VaultError};
+use oriel_client::{FileError, SyncError, VaultError};
 use oriel_platform::BiometricError;
 
 /// Why something did not work, as far as the user can do something about it. Never says anything
@@ -55,6 +55,28 @@ pub enum ServiceError {
     AlreadyRunning,
     #[error("the application is closing")]
     Stopped,
+    /// It was exported with a password.
+    #[error("the file needs its password")]
+    FilePasswordNeeded,
+    #[error("wrong password of the file")]
+    WrongFilePassword,
+    /// Only the account that made the file can open it.
+    #[error("the file belongs to another account")]
+    FileOfOtherAccount,
+    #[error("not a file that can be imported")]
+    UnknownFile,
+}
+
+impl From<FileError> for ServiceError {
+    fn from(error: FileError) -> Self {
+        match error {
+            FileError::PasswordNeeded => Self::FilePasswordNeeded,
+            FileError::WrongPassword => Self::WrongFilePassword,
+            FileError::OtherAccount => Self::FileOfOtherAccount,
+            FileError::Unknown => Self::UnknownFile,
+            FileError::Vault(error) => error.into(),
+        }
+    }
 }
 
 impl From<BiometricError> for ServiceError {

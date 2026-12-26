@@ -60,6 +60,12 @@ pub fn type_name(kind: &ItemKind) -> SharedString {
     })
 }
 
+/// What many items of a kind are called.
+pub fn kind_name(kind: &ItemKind) -> SharedString {
+    let it = KINDS.iter().find(|it| it.0 == *kind);
+    it.map_or_else(|| type_name(kind), |it| t(it.2))
+}
+
 impl Place {
     pub fn has(&self, item: &ItemSummary) -> bool {
         if item.deleted_at.is_some() {
@@ -79,10 +85,7 @@ impl Place {
         match self {
             Self::All => t(Text::NavAll),
             Self::Favorites => t(Text::NavFavorites),
-            Self::Kind(kind) => KINDS
-                .iter()
-                .find(|it| it.0 == *kind)
-                .map_or_else(SharedString::default, |it| t(it.2)),
+            Self::Kind(kind) => kind_name(kind),
             Self::Folder(id) => index
                 .folders
                 .iter()

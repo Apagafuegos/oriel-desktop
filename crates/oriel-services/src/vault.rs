@@ -7,7 +7,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
-use oriel_client::{ApiRequest, LocalVault, Session, Sync};
+use oriel_client::{ApiRequest, Import, LocalVault, Session, Sync};
 use oriel_crypto::{SecretVec, SessionMetadata, UserKey, UserSubkeys};
 use oriel_domain::models::{ItemKind, ItemSummary, VaultItem};
 use oriel_domain::totp::{parse_otp, totp_at};
@@ -62,6 +62,19 @@ struct Open {
     /// Right after the master password, the user can turn on the fingerprint without entering it
     /// again. Until [`CONFIRMED_FOR`] has passed.
     fresh_key: Option<(UserKey, Instant)>,
+    /// What the user may import. Has secrets, so it goes with the rest.
+    import: Option<Import>,
+}
+
+/// What a file of another password manager would add.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Found {
+    /// How many new items there are of each kind, the most common kind first.
+    pub kinds: Vec<(ItemKind, usize)>,
+    /// How many are in the vault already. They are left out.
+    pub known: usize,
+    /// Names of what cannot be imported.
+    pub lost: Vec<String>,
 }
 
 #[derive(Default)]
@@ -119,6 +132,7 @@ impl Vault {
                 .then(|| copy_of(user_key))
                 .transpose()?
                 .map(|it| (it, Instant::now())),
+            import: None,
         });
         let mut guard = self.guard();
         if self.epoch() != epoch {
@@ -286,6 +300,36 @@ impl Vault {
 
     pub fn restore(&self, item_id: &str) -> Result<(), ServiceError> {
         self.with(|open| Ok(open.vault.restore(item_id, now_ms())?))
+    }
+
+    /// Reads a file, and stores nothing yet.
+    pub fn read_import(&self, file: &str, password: Option<&str>) -> Result<Found, ServiceError> {
+        self.with(|open| {
+            open.import = None;
+            let import = open.vault.read_import(file, password, now_ms())?;
+            let found = Found {
+                kinds: import.kinds(),
+                known: import.known,
+                lost: import.lost.clone(),
+            };
+            open.import = Some(import);
+            Ok(found)
+        })
+    }
+
+    /// Stores all of what was read last, or nothing. Returns the number of new items.
+    pub fn import(&self) -> Result<usize, ServiceError> {
+        self.with(|open| {
+            let import = open.import.take().ok_or(ServiceError::NotFound)?;
+            Ok(open.vault.import(&import, now_ms())?)
+        })
+    }
+
+    pub fn cancel_import(&self) -> Result<(), ServiceError> {
+        self.with(|open| {
+            open.import = None;
+            Ok(())
+        })
     }
 
     /// Whether the store has changes that the server never got.

@@ -35,7 +35,7 @@ pub use oriel_platform::{Availability, BiometricVault};
 pub use preferences::Preferences;
 pub use search::Search;
 pub use service::{AccountState, BiometricSetup, Event, LockReason, Service, requests};
-pub use vault::{Code, FolderName, Index};
+pub use vault::{Code, FolderName, Found, Index};
 
 /// Lets the app that runs already come to the front. Returns whether there is one.
 #[must_use]

@@ -265,6 +265,8 @@ async fn end_with_the_session(vault: Arc<Vault>, browsers: Bridge) {
 /// [`Reveal`](requests::Reveal), [`GetCode`](requests::GetCode) and
 /// [`GetDraft`](requests::GetDraft).
 pub mod requests {
+    use std::path::PathBuf;
+
     use oriel_bridge::BridgeState;
     use oriel_bridge::manifests::{self, Installed};
     use oriel_crypto::WrappingKey;
@@ -282,7 +284,10 @@ pub mod requests {
     use crate::detail::ItemDetail;
     use crate::draft::Draft;
     use crate::preferences::{self, Preferences};
-    use crate::vault::{Code, Index};
+    use crate::vault::{Code, Found, Index};
+
+    /// Bytes. The export of a very large vault has a few million.
+    const MAX_IMPORT: u64 = 64 << 20;
 
     pub struct GetState;
     impl Request<Service> for GetState {
@@ -585,6 +590,61 @@ pub mod requests {
             it.vault.restore(&self.0)?;
             it.changed();
             Ok(())
+        }
+    }
+
+    /// Reads the export of another password manager, and stores nothing yet. `password` is the
+    /// one that the file was exported with.
+    pub struct ReadImport {
+        pub path: PathBuf,
+        pub password: Option<Secret>,
+    }
+    impl Request<Service> for ReadImport {
+        type Reply = Found;
+        async fn run(self, it: Arc<Service>) -> Result<Found, ServiceError> {
+            // Reading and the key of the file both take a while.
+            let read = tokio::task::spawn_blocking(move || {
+                let size = std::fs::metadata(&self.path).map_err(|_| ServiceError::Storage)?;
+                if size.len() > MAX_IMPORT {
+                    return Err(ServiceError::UnknownFile);
+                }
+                let file = std::fs::read(&self.path).map_err(|_| ServiceError::Storage)?;
+                let file = zeroize::Zeroizing::new(file);
+                let text = std::str::from_utf8(&file).map_err(|_| ServiceError::UnknownFile)?;
+                it.vault
+                    .read_import(text, self.password.as_ref().map(|it| it.as_str()))
+            });
+            read.await.map_err(|_| ServiceError::Stopped)?
+        }
+    }
+
+    /// Stores what [`ReadImport`] has found, all of it or nothing. Returns the number of new items.
+    pub struct Import;
+    impl Request<Service> for Import {
+        type Reply = usize;
+        async fn run(self, it: Arc<Service>) -> Result<usize, ServiceError> {
+            let service = it.clone();
+            let import = tokio::task::spawn_blocking(move || service.vault.import());
+            let count = import.await.map_err(|_| ServiceError::Stopped)??;
+            it.changed();
+            Ok(count)
+        }
+    }
+
+    pub struct CancelImport;
+    impl Request<Service> for CancelImport {
+        type Reply = ();
+        async fn run(self, it: Arc<Service>) -> Result<(), ServiceError> {
+            it.vault.cancel_import()
+        }
+    }
+
+    /// Deletes a file that was imported.
+    pub struct DeleteFile(pub PathBuf);
+    impl Request<Service> for DeleteFile {
+        type Reply = ();
+        async fn run(self, _: Arc<Service>) -> Result<(), ServiceError> {
+            std::fs::remove_file(&self.0).map_err(|_| ServiceError::Storage)
         }
     }
 
