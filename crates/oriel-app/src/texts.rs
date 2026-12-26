@@ -129,6 +129,22 @@ texts! {
     HotkeyPress = "hotkey.press",
     HotkeyTaken = "hotkey.taken",
     HotkeyWeak = "hotkey.weak",
+    ImportAction = "import.action",
+    ImportChoose = "import.choose",
+    ImportDelete = "import.delete",
+    ImportDeleted = "import.deleted",
+    ImportDrag = "import.drag",
+    ImportKnown = "import.known",
+    ImportLeft = "import.left",
+    ImportLost = "import.lost",
+    ImportNothing = "import.nothing",
+    ImportOther = "import.other",
+    ImportPassword = "import.password",
+    ImportRescue = "import.rescue",
+    ImportSources = "import.sources",
+    ImportTitle = "import.title",
+    ImportUnknown = "import.unknown",
+    ImportWrong = "import.wrong",
     ItemBack = "item.back",
     ItemDeleteConfirm = "item.deleteConfirm",
     ItemEdit = "item.edit",
@@ -277,6 +293,13 @@ pub fn seconds(message: Message, seconds: u64) -> SharedString {
         .into()
 }
 
+pub fn imported(count: usize) -> SharedString {
+    let count = Arg::Count(count.try_into().unwrap_or(u64::MAX));
+    Message::ImportItemsImported
+        .format(texts().0, &[("count", count)])
+        .into()
+}
+
 pub fn copied(label: &str) -> SharedString {
     Message::ClipboardCopied
         .format(texts().0, &[("label", Arg::Text(label))])
@@ -323,6 +346,10 @@ pub fn error_text(error: ServiceError) -> SharedString {
         ServiceError::NotRecognized => t(Text::BiometricsNotRecognized),
         ServiceError::NoBiometrics => t(Text::BiometricsUnavailable),
         ServiceError::PasswordNeeded => t(Text::BiometricsAgain),
+        ServiceError::FilePasswordNeeded => t(Text::ImportPassword),
+        ServiceError::WrongFilePassword => t(Text::ImportWrong),
+        ServiceError::FileOfOtherAccount => t(Text::ImportOther),
+        ServiceError::UnknownFile => t(Text::ImportUnknown),
         ServiceError::ConfirmationNeeded
         | ServiceError::Cancelled
         | ServiceError::Server

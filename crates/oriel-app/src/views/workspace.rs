@@ -769,6 +769,14 @@ impl Workspace {
             (_, _, false) if self.index.items.is_empty() => Some(t(Text::SearchEmpty)),
             _ => Some(t(Text::ListNone)),
         };
+        let is_empty = self.is_loaded && self.index.items.is_empty() && !is_searching;
+        let import = is_empty.then(|| {
+            let label = t(Text::ImportTitle);
+            let button = Button::new("import-first", label, ButtonKind::Secondary);
+            button.on_click(cx.listener(|this, _, window, cx| {
+                this.go(Place::Settings, window, cx);
+            }))
+        });
         let label = count(Text::SearchResults, self.rows.len());
         let rows = uniform_list(
             "items",
@@ -797,7 +805,9 @@ impl Workspace {
             .p(u(space::X2))
             .map(|this| match nothing {
                 Some(text) => {
+                    let import = import.map(|it| div().flex().px(u(space::X3)).child(it));
                     this.child(div().p(u(space::X3)).text_color(it.text_muted).child(text))
+                        .children(import)
                 }
                 None => this
                     .child(

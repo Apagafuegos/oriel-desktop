@@ -12,8 +12,8 @@ use oriel_platform::Nothing;
 use oriel_services::bridge::{ServiceHandle, ServiceRuntime};
 use oriel_services::models::ItemData;
 use oriel_services::requests::{
-    Confirm, GetCode, GetDetail, GetDraft, GetIndex, GetState, Lock, Register, Restore, Reveal,
-    Save, SecondFactor, SignIn, Sync, Trash, Unlock,
+    CancelImport, Confirm, DeleteFile, GetCode, GetDetail, GetDraft, GetIndex, GetState, Import,
+    Lock, ReadImport, Register, Restore, Reveal, Save, SecondFactor, SignIn, Sync, Trash, Unlock,
 };
 use oriel_services::{
     AccountState, Draft, Event, FieldValue, ItemKind, LockReason, Method, Secret, Service,
@@ -560,4 +560,45 @@ fn the_store_of_an_older_version_is_replaced() {
     assert!(!old.exists());
     desktop.ask(Sync).unwrap();
     assert_eq!(desktop.names(), ["Bank"]);
+}
+
+#[test]
+fn a_file_of_another_manager_goes_in_after_a_look_at_it() {
+    let Some(server) = Server::start() else {
+        return;
+    };
+    let folder = tempfile::tempdir().unwrap();
+    let desktop = Desktop::start(&folder.path().join("app"));
+    desktop.register(&server);
+    let path = folder.path().join("passwords.csv");
+    let read = |text: &str| {
+        std::fs::write(&path, text).unwrap();
+        let path = path.clone();
+        desktop.ask(ReadImport {
+            path,
+            password: None,
+        })
+    };
+    assert_eq!(read("hello").err(), Some(ServiceError::UnknownFile));
+    let locked = r#"{"encrypted":true,"passwordProtected":true,"salt":"x","kdfType":0}"#;
+    assert_eq!(read(locked).err(), Some(ServiceError::FilePasswordNeeded));
+
+    let file = "name,url,username,password,note\nBakery,https://bakery.example,jane,x,\n";
+    let found = read(file).unwrap();
+    assert_eq!(found.kinds, [(ItemKind::Login, 1)]);
+    // Who leaves here has changed nothing.
+    desktop.ask(CancelImport).unwrap();
+    assert_eq!(desktop.ask(Import).err(), Some(ServiceError::NotFound));
+    read(file).unwrap();
+    desktop.ask(Lock(LockReason::User)).unwrap();
+    desktop.unlock(PASSWORD).unwrap();
+    assert_eq!(desktop.ask(Import).err(), Some(ServiceError::NotFound));
+    assert!(desktop.names().is_empty());
+
+    read(file).unwrap();
+    assert_eq!(desktop.ask(Import).unwrap(), 1);
+    assert_eq!(desktop.names(), ["Bakery"]);
+    assert_eq!(read(file).unwrap().known, 1);
+    desktop.ask(DeleteFile(path.clone())).unwrap();
+    assert!(!path.exists());
 }

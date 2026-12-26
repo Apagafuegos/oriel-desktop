@@ -16,6 +16,14 @@ The browser needs the [Oriel extension](https://github.com/Apagafuegos/oriel-ext
 
 From then on, the desktop app unlocks and locks the browser, and “Open and fill” opens the website of a login with the form already filled in. Browsers from Snap or Flatpak are kept apart from other programs, so use the ones from the website of the browser.
 
+## Import passwords
+
+1. Export your passwords in the other password manager: JSON or CSV from Bitwarden, CSV from Chrome, Edge, Firefox, Safari, 1Password, LastPass, Proton Pass or KeePassXC. Bitwarden can protect the file with a password.
+2. In Oriel, open Settings and choose the file under “Import passwords”. It shows what is new, what you already have and what cannot be imported.
+3. Choose “Import”, then delete the file if it is not protected.
+
+Folders become tags.
+
 ## Quick search
 
 `Ctrl+Shift+Space` (`⌘⇧Space` on macOS) opens a search over every other window. `Enter` opens the login in the browser and fills it in. The keys can be changed in Settings. On a desktop that lets no program choose keys, make a shortcut there that runs `oriel-desktop --launcher`.
