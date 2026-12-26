@@ -5196,7 +5196,7 @@ dependencies = [
 [[package]]
 name = "oriel-client"
 version = "0.8.0"
-source = "git+https://github.com/Apagafuegos/oriel-core?rev=dcfddbfc6adf5acee83c56ef6991f8255ed9e43b#dcfddbfc6adf5acee83c56ef6991f8255ed9e43b"
+source = "git+https://github.com/Apagafuegos/oriel-core?tag=v0.8.0#dd589b7efa51b1a066c47ea4005da642a34db7bf"
 dependencies = [
  "base64ct",
  "getrandom 0.4.4",
@@ -5213,7 +5213,7 @@ dependencies = [
 [[package]]
 name = "oriel-crypto"
 version = "0.8.0"
-source = "git+https://github.com/Apagafuegos/oriel-core?rev=dcfddbfc6adf5acee83c56ef6991f8255ed9e43b#dcfddbfc6adf5acee83c56ef6991f8255ed9e43b"
+source = "git+https://github.com/Apagafuegos/oriel-core?tag=v0.8.0#dd589b7efa51b1a066c47ea4005da642a34db7bf"
 dependencies = [
  "argon2",
  "blake2",
@@ -5241,7 +5241,7 @@ dependencies = [
 [[package]]
 name = "oriel-domain"
 version = "0.8.0"
-source = "git+https://github.com/Apagafuegos/oriel-core?rev=dcfddbfc6adf5acee83c56ef6991f8255ed9e43b#dcfddbfc6adf5acee83c56ef6991f8255ed9e43b"
+source = "git+https://github.com/Apagafuegos/oriel-core?tag=v0.8.0#dd589b7efa51b1a066c47ea4005da642a34db7bf"
 dependencies = [
  "aes",
  "argon2",
@@ -5280,7 +5280,7 @@ dependencies = [
 [[package]]
 name = "oriel-ipc-proto"
 version = "0.8.0"
-source = "git+https://github.com/Apagafuegos/oriel-core?rev=dcfddbfc6adf5acee83c56ef6991f8255ed9e43b#dcfddbfc6adf5acee83c56ef6991f8255ed9e43b"
+source = "git+https://github.com/Apagafuegos/oriel-core?tag=v0.8.0#dd589b7efa51b1a066c47ea4005da642a34db7bf"
 dependencies = [
  "chacha20poly1305",
  "hkdf 0.13.0",
@@ -5347,7 +5347,7 @@ dependencies = [
 [[package]]
 name = "oriel-store"
 version = "0.8.0"
-source = "git+https://github.com/Apagafuegos/oriel-core?rev=dcfddbfc6adf5acee83c56ef6991f8255ed9e43b#dcfddbfc6adf5acee83c56ef6991f8255ed9e43b"
+source = "git+https://github.com/Apagafuegos/oriel-core?tag=v0.8.0#dd589b7efa51b1a066c47ea4005da642a34db7bf"
 dependencies = [
  "oriel-crypto",
  "oriel-domain",
