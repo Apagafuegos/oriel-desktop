@@ -35,6 +35,8 @@ impl Places {
 /// Installed next to the app.
 fn relay() -> Option<PathBuf> {
     let app = std::env::current_exe().ok()?;
+    // On Windows this would put `\\?\` in front, and then Chromium cannot start the relay.
+    #[cfg(not(windows))]
     let app = app.canonicalize().unwrap_or(app);
     let name = format!("oriel-nm-host{}", std::env::consts::EXE_SUFFIX);
     Some(app.with_file_name(name))
@@ -374,5 +376,18 @@ mod tests {
         );
         KNOWN.iter().for_each(|it| it.unregister(&at));
         assert!(!file.exists());
+    }
+}
+
+#[cfg(all(test, windows))]
+#[allow(clippy::unwrap_used)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn browsers_can_start_the_relay_from_its_path() {
+        let relay = relay().unwrap();
+        assert!(relay.is_absolute());
+        assert!(!relay.to_string_lossy().starts_with(r"\\?\"), "{relay:?}");
     }
 }
