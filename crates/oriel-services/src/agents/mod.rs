@@ -5,9 +5,11 @@
 //! name asks here for every single one, and learns at once when an approval ends.
 
 mod approvals;
+pub mod holder;
 mod limits;
 mod login;
 mod record;
+pub mod relay;
 #[cfg(test)]
 mod tests;
 
@@ -33,6 +35,7 @@ use crate::service::{Event, LockReason};
 use crate::vault::Vault;
 use crate::{Secret, ServiceError};
 
+pub use self::holder::{holder_desk, holder_desk_with_engine};
 pub use self::record::{AgentAct, AgentCall, AgentEntry, AgentFilter, CallResult, Named};
 pub use oriel_bridge::{AgentDesk, AgentId, AgentLink, NotUnderstood, Serving};
 
