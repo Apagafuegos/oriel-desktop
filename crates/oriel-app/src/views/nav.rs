@@ -23,7 +23,8 @@ pub enum Place {
     Folder(String),
     Tag(String),
     Trash,
-    /// Not a place of items.
+    /// These are no places of items.
+    Organize,
     Settings,
 }
 
@@ -77,7 +78,7 @@ impl Place {
             Self::Kind(kind) => item.kind == *kind,
             Self::Folder(id) => item.folder_id.as_ref() == Some(id),
             Self::Tag(tag) => item.tags.contains(tag),
-            Self::Trash | Self::Settings => false,
+            Self::Trash | Self::Organize | Self::Settings => false,
         }
     }
 
@@ -93,6 +94,7 @@ impl Place {
                 .map_or_else(SharedString::default, |it| it.name.clone().into()),
             Self::Tag(tag) => tag.clone().into(),
             Self::Trash => t(Text::NavTrash),
+            Self::Organize => t(Text::OrganizeTitle),
             Self::Settings => t(Text::AppSettings),
         }
     }
@@ -292,37 +294,63 @@ impl Nav {
                 places.push(self.place(("kind", at), image, t(label), place, cx));
             }
         }
-        let heading = |text: Text| {
-            div()
+        let heading = |id: &'static str, text: Text| {
+            let on_go = self.on_go.clone();
+            let edit = div()
+                .id(id)
+                .role(Role::Button)
+                .aria_label(t(Text::OrganizeTitle))
+                .flex()
                 .flex_none()
+                .items_center()
+                .justify_center()
+                .size(u(Px(24.0)))
+                .rounded(u(radius::SM))
+                .border_2()
+                .border_color(oriel_ui::gpui::transparent_black())
+                .tab_index(0)
+                .cursor_pointer()
+                .hover(move |this| this.bg(it.rail_active))
+                .focus_visible(move |this| this.border_color(it.rail_fg))
+                .tooltip(tooltip(t(Text::OrganizeTitle)))
+                .child(icon("action.edit", it.rail_muted).size(u(Px(14.0))))
+                .on_click(move |_, window, cx| on_go(Place::Organize, window, cx));
+            div()
+                .flex()
+                .flex_none()
+                .items_center()
                 .pt(u(space::X3))
-                .pb(u(space::X1))
-                .px(u(space::X3))
+                .pl(u(space::X3))
+                .pr(u(space::X1))
                 .typeset(&typography::CAPTION)
                 .text_color(it.rail_muted)
-                .when(!self.is_narrow, |this| this.child(t(text)))
+                .when(!self.is_narrow, |this| {
+                    this.child(div().flex_1().min_w_0().child(t(text)))
+                        .child(edit)
+                })
                 .into_any_element()
         };
-        if !self.index.folders.is_empty() {
-            places.push(heading(Text::NavFolders));
-        }
+        // Without folders too, because this is the way to the first one.
+        places.push(heading("edit-folders", Text::NavFolders));
         for (at, folder) in self.index.folders.iter().enumerate() {
             let place = Place::Folder(folder.id.clone());
             let name = folder.name.clone().into();
             places.push(self.place(("folder", at), FOLDER, name, place, cx));
         }
-        let kept = self.index.items.iter().filter(|it| it.deleted_at.is_none());
-        let mut tags: Vec<_> = kept.flat_map(|it| &it.tags).collect();
-        tags.sort_by_cached_key(|it| (it.to_lowercase(), (*it).clone()));
-        tags.dedup();
+        let tags = self.index.tags();
         if !tags.is_empty() {
-            places.push(heading(Text::NavTags));
+            places.push(heading("edit-tags", Text::NavTags));
         }
-        for (at, tag) in tags.into_iter().enumerate() {
-            let place = Place::Tag(tag.clone());
-            places.push(self.place(("tag", at), TAG, tag.clone().into(), place, cx));
+        for (at, (tag, _)) in tags.into_iter().enumerate() {
+            let place = Place::Tag(tag.to_owned());
+            places.push(self.place(("tag", at), TAG, tag.to_owned().into(), place, cx));
         }
         let trash = self.place("trash", "vault.trash", t(Text::NavTrash), Place::Trash, cx);
+        // Where there is room, the headings have a button for it.
+        let organize = self.is_narrow.then(|| {
+            let label = t(Text::OrganizeTitle);
+            self.place("organize", "item.collection", label, Place::Organize, cx)
+        });
         let settings = self.has_settings.then(|| {
             let label = t(Text::AppSettings);
             self.place("settings", "action.settings", label, Place::Settings, cx)
@@ -392,6 +420,7 @@ impl Nav {
                     .flex_col()
                     .flex_none()
                     .gap(u(Px(2.0)))
+                    .children(organize)
                     .child(trash)
                     .children(settings)
                     .child(lock.on_click(self.on_lock)),

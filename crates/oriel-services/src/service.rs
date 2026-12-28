@@ -269,6 +269,7 @@ pub mod requests {
 
     use oriel_bridge::BridgeState;
     use oriel_bridge::manifests::{self, Installed};
+    use oriel_client::Arrange;
     use oriel_crypto::WrappingKey;
     use uuid::Uuid;
 
@@ -284,7 +285,7 @@ pub mod requests {
     use crate::detail::ItemDetail;
     use crate::draft::Draft;
     use crate::preferences::{self, Preferences};
-    use crate::vault::{Code, Found, Index};
+    use crate::vault::{Code, Found, Index, Organize};
 
     /// Bytes. The export of a very large vault has a few million.
     const MAX_IMPORT: u64 = 64 << 20;
@@ -588,6 +589,48 @@ pub mod requests {
         type Reply = ();
         async fn run(self, it: Arc<Service>) -> Result<(), ServiceError> {
             it.vault.restore(&self.0)?;
+            it.changed();
+            Ok(())
+        }
+    }
+
+    /// The same for many items at once. The answer is how many have changed.
+    pub enum ChangeItems {
+        /// See [`Vault::arrange`](crate::vault::Vault::arrange).
+        Arrange {
+            ids: Vec<String>,
+            change: Arrange,
+            new_folder: Option<String>,
+        },
+        Trash(Vec<String>),
+        Restore(Vec<String>),
+    }
+    impl Request<Service> for ChangeItems {
+        type Reply = usize;
+        async fn run(self, it: Arc<Service>) -> Result<usize, ServiceError> {
+            let service = it.clone();
+            let change = tokio::task::spawn_blocking(move || match self {
+                Self::Arrange {
+                    ids,
+                    change,
+                    new_folder,
+                } => service.vault.arrange(&ids, change, new_folder.as_deref()),
+                Self::Trash(ids) => service.vault.trash_all(&ids),
+                Self::Restore(ids) => service.vault.restore_all(&ids),
+            });
+            let count = change.await.map_err(|_| ServiceError::Stopped)?;
+            // Some of them may have changed before it failed.
+            it.changed();
+            count
+        }
+    }
+
+    impl Request<Service> for Organize {
+        type Reply = ();
+        async fn run(self, it: Arc<Service>) -> Result<(), ServiceError> {
+            let service = it.clone();
+            let change = tokio::task::spawn_blocking(move || service.vault.organize(&self));
+            change.await.map_err(|_| ServiceError::Stopped)??;
             it.changed();
             Ok(())
         }

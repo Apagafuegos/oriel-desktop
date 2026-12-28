@@ -24,6 +24,12 @@ From then on, the desktop app unlocks and locks the browser, and “Open and fil
 
 Folders become tags.
 
+## Folders and tags
+
+To change many items at once, press the button with the tick next to the search and tick them, or use `Ctrl`+click and `Shift`+click (`⌘` on macOS). Then choose their folder and tags, or move them to the trash. The selection stays while you search for more.
+
+The pencil next to “Folders” and “Tags” opens the page that renames, merges and deletes them. Items stay when their folder or tag is deleted.
+
 ## Quick search
 
 `Ctrl+Shift+Space` (`⌘⇧Space` on macOS) opens a search over every other window. `Enter` opens the login in the browser and fills it in. The keys can be changed in Settings. On a desktop that lets no program choose keys, make a shortcut there that runs `oriel-desktop --launcher`.
@@ -70,8 +76,9 @@ This puts the package for the system it runs on into `dist`. A tag such as `v0.1
 | `↑` `↓` `Enter` | Choose and open an item, also while typing in the search |
 | `Ctrl+U` `Ctrl+P` `Ctrl+T` | Copy the user name, the password, the one-time code |
 | `Ctrl+N` `Ctrl+E` `Ctrl+S` | Add an item, edit the one that is open, save it |
+| `Space` `Ctrl+A` | In the list: select an item, select all of them |
 | `Ctrl+L` | Lock |
-| `Esc` | Go back, or clear the search |
+| `Esc` | Go back, clear the search, or end the selection |
 
 ## Crates
 

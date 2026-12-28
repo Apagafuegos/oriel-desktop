@@ -15,7 +15,7 @@ mod tile;
 
 pub use controls::{Button, ButtonKind, IconButton, focus_ring, icon, mark, notice, tooltip};
 pub use field::{TextField, masked_input, text_input};
-pub use form::{Checkbox, Choices, TextArea, text_area};
+pub use form::{Checkbox, Choices, Mark, TextArea, check, text_area};
 pub use gpui;
 pub use gpui_component::Root;
 pub use gpui_component::input::{InputEvent, InputState, TextareaState};
