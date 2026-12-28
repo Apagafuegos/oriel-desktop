@@ -4,8 +4,8 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use oriel_platform::{Cleared, Clipboard};
-use oriel_services::ServiceError;
 use oriel_services::requests::Reveal;
+use oriel_services::{Secret, ServiceError};
 use oriel_ui::gpui::{App, AppContext, Context, EventEmitter, SharedString, Task};
 
 use crate::Services;
@@ -77,6 +77,18 @@ impl Copying {
             item_id: item_id.to_owned(),
             field: field.to_owned(),
         });
+        self.copy_answer((item_id, field), label, is_secret, value, cx);
+    }
+
+    /// Copies a value once it is there. The two IDs are for [`is_done`](Self::is_done).
+    pub fn copy_answer(
+        &mut self,
+        (item_id, field): (&str, &str),
+        label: SharedString,
+        is_secret: bool,
+        value: impl Future<Output = Result<Secret, ServiceError>> + 'static,
+        cx: &mut Context<Self>,
+    ) {
         let clipboard = self.clipboard.clone();
         let (item_id, field) = (item_id.to_owned(), field.to_owned());
         cx.spawn(async move |this, cx| {

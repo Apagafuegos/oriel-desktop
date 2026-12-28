@@ -87,6 +87,28 @@ fn the_user_shares_logins_and_takes_them_back() {
 }
 
 #[test]
+fn a_machine_can_be_added_without_the_server() {
+    let mut cx = TestAppContext::single();
+    let (app, cx) = App::start(&mut cx);
+    let page = open(&app, cx);
+    cx.run_until_parked();
+    let click = |id: &'static str, cx: &mut VisualTestContext| {
+        wait(cx, |cx| cx.debug_bounds(id).is_some());
+        let at = cx.debug_bounds(id).unwrap().center();
+        cx.simulate_click(at, Default::default());
+    };
+    click("add-machine", cx);
+    // Nobody has signed in to the server, so there is only what works on this computer.
+    wait(cx, |cx| cx.debug_bounds("copy-command").is_some());
+    let command = page.read_with(cx, |it, cx| it.command(cx));
+    assert_eq!(command, "oriel link");
+    click("cancel-machine", cx);
+    wait(cx, |cx| cx.debug_bounds("add-machine").is_some());
+    let state = app.services.call_blocking(GetAgents).unwrap();
+    assert_eq!(state.pairing, None);
+}
+
+#[test]
 fn stopping_agents_takes_one_click() {
     let mut cx = TestAppContext::single();
     let (app, cx) = App::start(&mut cx);

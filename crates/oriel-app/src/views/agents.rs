@@ -6,10 +6,10 @@ use oriel_services::agents::{
     ActiveApproval, AgentAct, AgentEntry, AgentFilter, CallResult, LoginFacts,
 };
 use oriel_services::requests::{
-    CancelMachinePairing, ConfirmMachinePairing, EndApproval, GetAgentRecord, GetShareable,
-    RemoveMachine, ResumeAgents, ShareLogin, StartMachinePairing, StopAgents,
+    CancelMachinePairing, ConfirmMachinePairing, EndApproval, GetAgentRecord, GetLinkCommand,
+    GetShareable, RemoveMachine, ResumeAgents, ShareLogin, StartMachinePairing, StopAgents,
 };
-use oriel_services::{Event, Machine, Pairing, PairingProblem, ServiceError};
+use oriel_services::{Event, Machine, Pairing, PairingProblem, Secret, ServiceError};
 use oriel_ui::gpui::prelude::*;
 use oriel_ui::gpui::{AnyElement, App, Context, Div, Entity, Role, SharedString, Window, div};
 use oriel_ui::{
@@ -21,6 +21,7 @@ use super::agent_approval::{access_name, lasts_name};
 use super::look::tile_for;
 use super::settings::{card, heading};
 use crate::Services;
+use crate::copying::Copying;
 use crate::shared::{Agents, Shared};
 use crate::texts::{Message, Text, count, date, error_text, m, moment, named, t};
 use crate::windows::windows;
@@ -32,12 +33,16 @@ const MOST_LOGINS: usize = 8;
 const MOST_ENTRIES: usize = 30;
 /// An agent can be faster than anybody reads.
 const SETTLE: Duration = Duration::from_millis(400);
-/// What the user runs on the machine.
+/// What the user runs on the machine, if the server cannot bring the two together.
 const COMMAND: &str = "oriel link";
+
+/// For the button that has just copied the command.
+const COPIED: (&str, &str) = ("agents", "link");
 
 pub struct AgentsPage {
     services: Services,
     agents: Entity<Agents>,
+    copying: Entity<Copying>,
     /// Those that can be shared, the shared ones first. The order stays while the user goes
     /// through them.
     logins: Vec<LoginFacts>,
@@ -52,8 +57,11 @@ pub struct AgentsPage {
 
 impl AgentsPage {
     pub fn new(services: Services, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let agents = Shared::of(&services, cx).agents;
+        let Shared {
+            agents, copying, ..
+        } = Shared::of(&services, cx);
         cx.observe(&agents, |_, _, cx| cx.notify()).detach();
+        cx.observe(&copying, |_, _, cx| cx.notify()).detach();
         let query = text_input(window, cx);
         query.update(cx, |it, cx| {
             it.set_placeholder(t(Text::SearchLabel), window, cx);
@@ -84,6 +92,7 @@ impl AgentsPage {
         let mut this = Self {
             services,
             agents,
+            copying,
             logins: Vec::new(),
             query,
             removing: None,
@@ -310,13 +319,70 @@ impl AgentsPage {
     fn add(cx: &Context<Self>) -> AnyElement {
         let button = Button::new("add-machine", t(Text::AgentsAdd), ButtonKind::Secondary)
             .on_click(cx.listener(|this, _, _, cx| {
-                let answer = this.services.call(StartMachinePairing);
+                let name = t(Text::AgentsMachine).to_string();
+                let answer = this.services.call(StartMachinePairing { name });
                 this.ask(answer, cx);
             }));
         div().flex().child(button).into_any_element()
     }
 
-    fn pairing(pairing: &Pairing, cx: &Context<Self>) -> Vec<AnyElement> {
+    /// What the user runs on the machine.
+    pub fn command(&self, cx: &App) -> SharedString {
+        let command = self.agents.read(cx).state.link_command.clone();
+        command.map_or(COMMAND.into(), Into::into)
+    }
+
+    fn copy_command(&self, cx: &mut Context<Self>) {
+        // It is only good for half a minute, so the user gets a new one. The one on the screen may
+        // still do, if there is no other.
+        let shown = Secret::new(self.command(cx).to_string());
+        let is_secret = self.agents.read(cx).state.link_command.is_some();
+        let fresh = self.services.call(GetLinkCommand);
+        let command = async move { Ok(fresh.await.unwrap_or(shown)) };
+        self.copying.update(cx, |it, cx| {
+            it.copy_answer(COPIED, COMMAND.into(), is_secret, command, cx);
+        });
+    }
+
+    fn waiting(&self, cx: &Context<Self>) -> Vec<AnyElement> {
+        let it = palette(cx);
+        let command = div()
+            .id("link-command")
+            .w_full()
+            .min_w_0()
+            .px(u(space::X3))
+            .py(u(space::X2))
+            .rounded(u(radius::MD))
+            .bg(it.surface_subtle)
+            .font_family(MONO)
+            .child(self.command(cx));
+        let is_done = self.copying.read(cx).is_done(COPIED.0, COPIED.1);
+        let image = if is_done {
+            "action.copied"
+        } else {
+            "action.copy"
+        };
+        let copy = Button::new(
+            "copy-command",
+            m(Message::ActionCopy),
+            ButtonKind::Secondary,
+        )
+        .icon(image)
+        .on_click(cx.listener(|this, _, _, cx| this.copy_command(cx)));
+        let buttons = div()
+            .flex()
+            .flex_wrap()
+            .gap(u(space::X2))
+            .child(copy)
+            .child(Self::cancel("cancel-machine", m(Message::ActionCancel), cx));
+        vec![
+            div().child(t(Text::AgentsWaiting)).into_any_element(),
+            command.into_any_element(),
+            buttons.into_any_element(),
+        ]
+    }
+
+    fn pairing(&self, pairing: &Pairing, cx: &Context<Self>) -> Vec<AnyElement> {
         let it = palette(cx);
         let mono = |text: &'static str| {
             div()
@@ -332,11 +398,7 @@ impl AgentsPage {
             div().flex().child(button).into_any_element()
         };
         match pairing {
-            Pairing::Waiting => vec![
-                div().child(t(Text::AgentsWaiting)).into_any_element(),
-                div().flex().child(mono(COMMAND)).into_any_element(),
-                cancel(cx),
-            ],
+            Pairing::Waiting => self.waiting(cx),
             Pairing::Comparing {
                 words,
                 name,
@@ -398,7 +460,7 @@ impl AgentsPage {
             .map(|(at, it)| self.machine(at, it, cx))
             .collect();
         let rest = match &state.pairing {
-            Some(pairing) => Self::pairing(pairing, cx),
+            Some(pairing) => self.pairing(pairing, cx),
             None => vec![Self::add(cx)],
         };
         let title = t(Text::AgentsMachines);

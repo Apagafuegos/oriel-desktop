@@ -30,7 +30,9 @@ impl App {
         let (desk, finger) = (Arc::new(Desk::default()), Arc::new(Finger::default()));
         let runtime = ServiceRuntime::start(|events| {
             let service = Service::new(folder.path(), finger.clone(), events)?;
-            Ok(service.with_agents(|agents| desk.with(agents)))
+            Ok(service
+                .with_agents(|agents| desk.with(agents))
+                .with_browsers(folder.path(), &folder.path().join("run")))
         })
         .unwrap();
         let services = runtime.handle();

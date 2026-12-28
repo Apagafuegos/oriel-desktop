@@ -3,11 +3,17 @@
 use std::time::Duration;
 
 use oriel_client::ApiRequest;
-use reqwest::header::CONTENT_TYPE;
-use reqwest::{Method, RequestBuilder, StatusCode, redirect};
+use reqwest::header::{
+    CONNECTION, CONTENT_TYPE, SEC_WEBSOCKET_ACCEPT, SEC_WEBSOCKET_KEY, SEC_WEBSOCKET_VERSION,
+    UPGRADE,
+};
+use reqwest::{ClientBuilder, Method, RequestBuilder, StatusCode, Upgraded, redirect};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 use serde_json::Value;
+use tokio_tungstenite::WebSocketStream;
+use tokio_tungstenite::tungstenite::handshake::{client::generate_key, derive_accept_key};
+use tokio_tungstenite::tungstenite::protocol::{Role, WebSocketConfig};
 use zeroize::Zeroize;
 
 use crate::ServiceError;
@@ -16,6 +22,10 @@ const TIMEOUT: Duration = Duration::from_secs(30);
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 /// More than the largest page of a sync.
 const MAX_ANSWER: usize = 64 * 1024 * 1024;
+/// What the relay of the server takes at most.
+const MAX_FRAME: usize = 128 * 1024;
+
+pub type Socket = WebSocketStream<Upgraded>;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum NetError {
@@ -60,19 +70,53 @@ pub struct Net {
 
 impl Net {
     pub fn new(server: &str) -> Result<Self, ServiceError> {
-        let client = reqwest::Client::builder()
-            .timeout(TIMEOUT)
+        let client = Self::client().timeout(TIMEOUT).build();
+        let client = client.map_err(|_| ServiceError::Server)?;
+        Ok(Self {
+            client,
+            server: server.to_owned(),
+        })
+    }
+
+    fn client() -> ClientBuilder {
+        reqwest::Client::builder()
             .connect_timeout(CONNECT_TIMEOUT)
             // A redirect would hand the token and the message to another address.
             .redirect(redirect::Policy::none())
             .referer(false)
             .user_agent("Oriel desktop")
-            .build()
-            .map_err(|_| ServiceError::Server)?;
-        Ok(Self {
-            client,
-            server: server.to_owned(),
-        })
+    }
+
+    /// Opens a WebSocket, which trusts the same servers as every other request. `path` holds what
+    /// lets us in.
+    pub async fn open_socket(&self, path: &str) -> Result<Socket, NetError> {
+        // HTTP/2 has no upgrades like this one.
+        let client = Self::client().http1_only().build();
+        let client = client.map_err(|_| NetError::Unexpected)?;
+        let key = generate_key();
+        let request = client
+            .get(format!("{}{path}", self.server))
+            .header(CONNECTION, "Upgrade")
+            .header(UPGRADE, "websocket")
+            .header(SEC_WEBSOCKET_VERSION, "13")
+            .header(SEC_WEBSOCKET_KEY, &key);
+        // The client has no time limit, because that would also be the one of the socket.
+        let response = tokio::time::timeout(TIMEOUT, request.send()).await;
+        let response = response.map_err(|_| NetError::Offline)?;
+        let response = response.map_err(|_| NetError::Offline)?;
+        if response.status() != StatusCode::SWITCHING_PROTOCOLS {
+            return Err(NetError::Refused(response.status().as_u16(), None));
+        }
+        let accept = response.headers().get(SEC_WEBSOCKET_ACCEPT);
+        if accept.is_none_or(|it| it.as_bytes() != derive_accept_key(key.as_bytes()).as_bytes()) {
+            return Err(NetError::Unexpected);
+        }
+        let connection = response.upgrade().await;
+        let connection = connection.map_err(|_| NetError::Unexpected)?;
+        let config = WebSocketConfig::default()
+            .max_message_size(Some(MAX_FRAME))
+            .max_frame_size(Some(MAX_FRAME));
+        Ok(WebSocketStream::from_raw_socket(connection, Role::Client, Some(config)).await)
     }
 
     pub async fn post<R: DeserializeOwned>(

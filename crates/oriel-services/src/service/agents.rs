@@ -2,13 +2,13 @@
 
 use std::sync::Arc;
 
-use oriel_bridge::PeerRole;
+use oriel_bridge::{Machine, PeerRole};
 
 use super::Service;
-use crate::ServiceError;
 use crate::agents::{Access, AgentEntry, AgentFilter, AgentsState, Lasts, LoginFacts};
 use crate::bridge::Request;
 use crate::proof::Proof;
+use crate::{Secret, ServiceError};
 
 /// Entries of the record that anybody would read.
 const MOST_ENTRIES: usize = 500;
@@ -24,6 +24,7 @@ impl Request<Service> for GetAgents {
             is_available: it.desk.is_some(),
             machines: bridge.machines,
             pairing: bridge.machine_pairing,
+            link_command: it.relay.as_ref().and_then(|it| it.command()),
             ..it.agents.view()
         })
     }
@@ -90,11 +91,11 @@ pub struct StopAgents;
 impl Request<Service> for StopAgents {
     type Reply = ();
     async fn run(self, it: Arc<Service>) -> Result<(), ServiceError> {
-        let result = it.agents.stop();
-        if let Some(bridge) = &it.browsers {
-            bridge.stop_agents();
-        }
-        result
+        it.agents.stop(|| {
+            if let Some(bridge) = &it.browsers {
+                bridge.stop_agents();
+            }
+        })
     }
 }
 
@@ -116,13 +117,40 @@ impl Request<Service> for GetAgentRecord {
     }
 }
 
-/// Accepts one new machine. The rest comes with [`AgentsChanged`](super::Event::AgentsChanged).
-pub struct StartMachinePairing;
+/// Accepts one new machine, on this computer or over the server. The rest comes with
+/// [`AgentsChanged`](super::Event::AgentsChanged).
+pub struct StartMachinePairing {
+    /// What to call a machine that comes over the server, because it does not say so itself. Gets a
+    /// number if there is one already.
+    pub name: String,
+}
 impl Request<Service> for StartMachinePairing {
     type Reply = ();
     async fn run(self, it: Arc<Service>) -> Result<(), ServiceError> {
-        it.browsers()?.start_pairing(PeerRole::Agent);
+        let bridge = it.browsers()?;
+        bridge.start_pairing(PeerRole::Agent);
+        if let Some(relay) = &it.relay {
+            relay.meet(free_name(&self.name, &bridge.state().machines))?;
+        }
         Ok(())
+    }
+}
+
+fn free_name(name: &str, machines: &[Machine]) -> String {
+    let is_free = |name: &String| machines.iter().all(|it| it.name != *name);
+    let numbered = (2..).map(|it| format!("{name} {it}"));
+    let mut names = std::iter::once(name.to_owned()).chain(numbered);
+    names.find(is_free).unwrap_or_default()
+}
+
+/// The command for the machine that is being added, good for half a minute from now on. Fails if
+/// the server cannot be reached.
+pub struct GetLinkCommand;
+impl Request<Service> for GetLinkCommand {
+    type Reply = Secret;
+    async fn run(self, it: Arc<Service>) -> Result<Secret, ServiceError> {
+        let relay = it.relay.as_ref().ok_or(ServiceError::NotFound)?;
+        relay.renew_command().await
     }
 }
 
@@ -141,6 +169,9 @@ impl Request<Service> for CancelMachinePairing {
     type Reply = ();
     async fn run(self, it: Arc<Service>) -> Result<(), ServiceError> {
         it.browsers()?.cancel_pairing(PeerRole::Agent);
+        if let Some(relay) = &it.relay {
+            relay.leave();
+        }
         Ok(())
     }
 }

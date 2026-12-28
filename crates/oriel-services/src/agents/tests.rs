@@ -577,7 +577,7 @@ fn stopping_ends_a_running_request_and_everything_after() {
     app.approve(&build(), &npm, Access::Read, Lasts::Always);
     let kept = std::fs::read(app.folder.path().join(APPROVALS)).unwrap();
     let mut lease = app.use_it(&github, GITHUB, Access::Read).unwrap();
-    app.agents.stop().unwrap();
+    app.agents.stop(|| ()).unwrap();
     futures(lease.ended());
     let state = app.agents.view();
     assert!(state.is_stopped && state.approvals.is_empty());
@@ -610,7 +610,7 @@ fn agents_can_be_stopped_while_the_vault_is_locked() {
     let (_, github) = app.login("GitHub", GITHUB, false);
     app.approve(&build(), &github, Access::Read, Lasts::Always);
     app.agents.lock(LockReason::User, true);
-    app.agents.stop().unwrap();
+    app.agents.stop(|| ()).unwrap();
     // The app ends before anybody opens the vault again.
     let app = app.restart();
     assert!(app.agents.view().is_stopped);
@@ -731,7 +731,7 @@ fn the_record_tells_what_happened() {
     });
     assert!(app.acts().is_empty());
     app.unlock();
-    app.agents.stop().unwrap();
+    app.agents.stop(|| ()).unwrap();
     let request = |path: &str| AgentAct::Request {
         method: "GET".to_owned(),
         host: GITHUB.to_owned(),

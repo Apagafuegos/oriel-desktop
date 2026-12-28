@@ -383,9 +383,10 @@ impl Hub {
         self.moved();
     }
 
-    fn ended(&self, connection: u64) {
+    /// Whether it was somebody who is paired.
+    fn ended(&self, connection: u64) -> bool {
         let mut state = self.state();
-        state.connections.remove(&connection);
+        let ended = state.connections.remove(&connection);
         if state.step.connection() == Some(connection)
             && let Some(role) = state.step.role()
         {
@@ -394,6 +395,7 @@ impl Hub {
         state.question.take_if(|it| it.connection == connection);
         drop(state);
         self.moved();
+        ended.is_some_and(|it| it.peer.is_some())
     }
 
     /// Whatever step this pairing is in then, it has taken too long.
@@ -883,10 +885,16 @@ impl Bridge {
 
     /// Talks to a machine with agents that comes from elsewhere, such as over the relay of the
     /// server. Only an agent can come this way. `name` is what it calls itself, which counts only
-    /// while it is paired. Runs until one side ends.
-    pub async fn accept_agent(&self, name: &str, from: impl FrameSource, to: impl FrameSink) {
+    /// while it is paired. Runs until one side ends, and must not be dropped before: ending `from`
+    /// is enough. Returns whether it was a machine that is paired.
+    pub async fn accept_agent(
+        &self,
+        name: &str,
+        from: impl FrameSource,
+        to: impl FrameSink,
+    ) -> bool {
         let claim = Claim::new(PeerRole::Agent, name);
-        connect(self.0.clone(), claim, from, to).await;
+        connect(self.0.clone(), claim, from, to).await
     }
 
     /// Closes all connections, after what was said last has arrived.
@@ -926,10 +934,10 @@ async fn serve(hub: Arc<Hub>, mut stream: Stream) {
     connect(hub, claim, from, to).await;
 }
 
-async fn connect(hub: Arc<Hub>, claim: Claim, from: impl FrameSource, to: impl FrameSink) {
+async fn connect(hub: Arc<Hub>, claim: Claim, from: impl FrameSource, to: impl FrameSink) -> bool {
     // Without a name, nobody could tell what they are asked about.
     if claim.role == PeerRole::Agent && (hub.agents.is_none() || claim.name.is_empty()) {
-        return;
+        return false;
     }
     let (orders, inbox) = mpsc::unbounded_channel();
     let id = {
@@ -945,5 +953,5 @@ async fn connect(hub: Arc<Hub>, claim: Claim, from: impl FrameSource, to: impl F
         id
     };
     connection::run(&hub, id, claim, from, to, inbox).await;
-    hub.ended(id);
+    hub.ended(id)
 }

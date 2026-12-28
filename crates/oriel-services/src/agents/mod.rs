@@ -9,7 +9,7 @@ pub mod holder;
 mod limits;
 mod login;
 mod record;
-pub mod relay;
+pub(crate) mod relay;
 #[cfg(test)]
 mod tests;
 
@@ -222,6 +222,9 @@ pub struct AgentsState {
     pub is_stopped: bool,
     pub machines: Vec<Machine>,
     pub pairing: Option<Pairing>,
+    /// What the user runs on the machine while the pairing waits for it. `None` if the server
+    /// cannot bring the machine here.
+    pub link_command: Option<String>,
     /// By name.
     pub shared: Vec<SharedLogin>,
     pub approvals: Vec<ActiveApproval>,
@@ -284,6 +287,8 @@ struct Inner {
     /// it likes, and they must not push out the ones that matter, such as that of locking.
     is_change_told: AtomicBool,
     is_record_told: AtomicBool,
+    /// Something has changed that may matter to the [`relay`]. Never skips anything.
+    moved: watch::Sender<()>,
 }
 
 /// Decides about everything that agents want. Whoever has a clone sees the same.
@@ -310,6 +315,7 @@ impl AgentService {
             state: Mutex::new(state),
             is_change_told: AtomicBool::new(false),
             is_record_told: AtomicBool::new(false),
+            moved: watch::Sender::new(()),
         }))
     }
 
@@ -320,9 +326,24 @@ impl AgentService {
     }
 
     pub(crate) fn changed(&self) {
+        self.0.moved.send_replace(());
         if !self.0.is_change_told.swap(true, Ordering::SeqCst) {
             self.0.events.emit(Event::AgentsChanged);
         }
+    }
+
+    /// Hears of every change, unlike the app, which hears of the next one only once it has looked.
+    pub(crate) fn moves(&self) -> watch::Receiver<()> {
+        self.0.moved.subscribe()
+    }
+
+    /// Whether an agent could get anything: the user has not stopped them, and the vault is open or
+    /// approved logins outlast it.
+    pub(crate) fn is_serving(&self) -> bool {
+        let state = self.state();
+        state.user_id.is_some()
+            && state.is_allowed().is_ok()
+            && (self.0.vault.is_open() || state.approvals.is_holding())
     }
 
     fn recorded(&self) {
@@ -722,8 +743,9 @@ impl AgentService {
     }
 
     /// Ends everything that agents do and may do, at once. Nothing works until
-    /// [`resume`](Self::resume), and then every login has to be approved again.
-    pub(crate) fn stop(&self) -> Result<(), ServiceError> {
+    /// [`resume`](Self::resume), and then every login has to be approved again. `tell` lets the
+    /// agents know why, before anybody hangs up on them.
+    pub(crate) fn stop(&self, tell: impl FnOnce()) -> Result<(), ServiceError> {
         let mut state = self.state();
         let now = Moment::now();
         // First what cannot fail.
@@ -736,6 +758,7 @@ impl AgentService {
         let removed = self.0.files.remove(APPROVALS);
         let written = self.0.files.write(FILE, &state.saved);
         drop(state);
+        tell();
         self.changed();
         removed.and(written)
     }
@@ -818,6 +841,8 @@ impl AgentService {
         let is_holding = state.approvals.is_holding();
         if !is_holding && !self.0.vault.is_open() {
             state.record.close(false);
+            drop(state);
+            self.0.moved.send_replace(());
         }
         is_holding
     }

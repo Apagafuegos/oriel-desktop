@@ -6,6 +6,7 @@
 
 use std::sync::Arc;
 
+use oriel_client::ApiRequest;
 use oriel_crypto::WrappingKey;
 use serde::{Deserialize, Serialize};
 use tokio::sync::Mutex;
@@ -91,21 +92,48 @@ impl TokenStore {
         self.files.remove(FILE)
     }
 
-    /// An access token, a new one if needed. `refused` is one that the server did not accept,
-    /// although it looked valid.
-    pub async fn access(
-        &self,
-        user_id: &str,
-        net: &Net,
-        refused: Option<&str>,
-    ) -> Result<Secret, ServiceError> {
+    /// What opens the tokens. Needs the open vault. Whoever keeps it can ask the server for as long
+    /// as they do, also while the vault is locked.
+    pub async fn key(&self, user_id: &str) -> Result<WrappingKey, ServiceError> {
         let _turn = self.turn.lock().await;
         let stored: Stored = self.files.read(FILE).ok_or(ServiceError::SignInNeeded)?;
         let raw = self
             .vault
             .open_record(Record::token_key(user_id), &stored.key)?;
-        let key = WrappingKey::try_from_slice(raw.expose()).map_err(|_| ServiceError::Damaged)?;
-        let text = Record::tokens(user_id).open(&key, &stored.tokens)?;
+        WrappingKey::try_from_slice(raw.expose()).map_err(|_| ServiceError::Damaged)
+    }
+
+    /// Asks the server in the name of the user. Must run to its end, or new tokens get lost.
+    pub async fn carry(
+        &self,
+        user_id: &str,
+        key: &WrappingKey,
+        net: &Net,
+        request: &ApiRequest,
+    ) -> Result<(u16, String), ServiceError> {
+        let token = self.access(user_id, key, net, None).await?;
+        let answer = match net.carry(request, &token).await {
+            Ok((401, _)) => {
+                let renewed = self.access(user_id, key, net, Some(&token)).await?;
+                net.carry(request, &renewed).await
+            }
+            answer => answer,
+        };
+        Ok(answer?)
+    }
+
+    /// An access token, a new one if needed. `refused` is one that the server did not accept,
+    /// although it looked valid.
+    async fn access(
+        &self,
+        user_id: &str,
+        key: &WrappingKey,
+        net: &Net,
+        refused: Option<&str>,
+    ) -> Result<Secret, ServiceError> {
+        let _turn = self.turn.lock().await;
+        let stored: Stored = self.files.read(FILE).ok_or(ServiceError::SignInNeeded)?;
+        let text = Record::tokens(user_id).open(key, &stored.tokens)?;
         let tokens: Tokens =
             serde_json::from_slice(text.expose()).map_err(|_| ServiceError::Damaged)?;
         if refused != Some(tokens.access.as_str()) && tokens.expires_at - MARGIN_MS > now_ms() {
@@ -125,7 +153,7 @@ impl TokenStore {
         {
             Ok(reply) => {
                 let next = Tokens::from(reply);
-                self.store(user_id, stored.key, &key, &next)?;
+                self.store(user_id, stored.key, key, &next)?;
                 Ok(Zeroizing::new(next.access.clone()))
             }
             Err(error @ NetError::Refused(401, _)) => {
