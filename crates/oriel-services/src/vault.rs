@@ -217,7 +217,15 @@ impl Vault {
         self.with(|open| {
             let list = open.vault.list(now_ms())?;
             let mut items: Vec<_> = list.items.into_iter().map(|it| it.summary).collect();
+            let folders = open.vault.folders()?.into_iter().map(|it| FolderName {
+                id: it.id,
+                name: it.name,
+            });
+            let folders: Vec<_> = folders.collect();
             for item in &mut items {
+                // One that is gone is as good as none.
+                item.folder_id
+                    .take_if(|id| folders.iter().all(|it| it.id != *id));
                 if item.kind == ItemKind::SshKey && item.deleted_at.is_none() {
                     let key = open
                         .vault
@@ -226,13 +234,9 @@ impl Vault {
                 }
             }
             items.sort_by_cached_key(|it| it.name.to_lowercase());
-            let folders = open.vault.folders()?.into_iter().map(|it| FolderName {
-                id: it.id,
-                name: it.name,
-            });
             Ok(Index {
                 items,
-                folders: folders.collect(),
+                folders,
                 damaged: list.failed.len(),
             })
         })

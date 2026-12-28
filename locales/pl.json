@@ -232,7 +232,7 @@
   "organize.deleteFolder": "Usunąć folder „{name}”? Jego elementy zostaną w sejfie.",
   "organize.deleteTag": "Usunąć tag „{name}”? Jego elementy zostaną w sejfie.",
   "organize.merge": "Połącz",
-  "organize.mergeInto": "„{name}” już istnieje. Połączyć?",
+  "organize.mergeInto": "Połączyć „{from}” z „{name}”?",
   "organize.newFolder": "Nowy folder",
   "organize.rename": "Zmień nazwę",
   "organize.title": "Foldery i tagi",

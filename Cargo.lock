@@ -5213,7 +5213,7 @@ dependencies = [
 
 [[package]]
 name = "oriel-app"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "base64 0.22.1",
  "jiff 1.1.1",
@@ -5232,7 +5232,7 @@ dependencies = [
 
 [[package]]
 name = "oriel-bridge"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "base64 0.22.1",
  "dirs",
@@ -5323,7 +5323,7 @@ dependencies = [
 
 [[package]]
 name = "oriel-endpoint"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "dirs",
  "rustix",
@@ -5380,7 +5380,7 @@ dependencies = [
 
 [[package]]
 name = "oriel-nm-host"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "oriel-endpoint",
  "serde_json",
@@ -5391,7 +5391,7 @@ dependencies = [
 
 [[package]]
 name = "oriel-platform"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "arboard",
  "ashpd 0.14.3",
@@ -5408,7 +5408,7 @@ dependencies = [
 
 [[package]]
 name = "oriel-services"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "base64 0.22.1",
  "futures-util",
@@ -5457,7 +5457,7 @@ source = "git+https://github.com/Apagafuegos/oriel-design?tag=v1.0.0#6207b927606
 
 [[package]]
 name = "oriel-ui"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "gpui",
  "gpui-component",

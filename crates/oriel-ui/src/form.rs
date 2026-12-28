@@ -163,8 +163,8 @@ impl RenderOnce for Checkbox {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Mark {
     None,
-    /// For some of them.
-    Some,
+    /// For so many of so many.
+    Some(usize, usize),
     All,
     /// For all, once the user saves.
     Added,
@@ -182,7 +182,7 @@ impl Mark {
             .justify_center()
             .size(u(Px(12.0)));
         let image = match self {
-            Self::None => {
+            Self::None | Self::Some(..) => {
                 let empty = div()
                     .size(u(Px(10.0)))
                     .rounded(u(if is_round { Px(5.0) } else { Px(2.0) }))
@@ -190,8 +190,9 @@ impl Mark {
                     .border_color(color.opacity(0.6));
                 return place.child(empty);
             }
-            Self::Some => return place.child(div().w(u(Px(10.0))).h(u(Px(2.0))).bg(color)),
             Self::All => "action.confirm",
+            // The others lose it, so nothing is added.
+            Self::Added if is_round => "action.confirm",
             Self::Added => "action.add",
             Self::Removed => "action.close",
         };
@@ -280,7 +281,16 @@ impl RenderOnce for Choices {
             let is_chosen = self.chosen.contains(&at);
             let is_disabled = self.disabled.contains(&at);
             let mark = self.marks.get(at).copied();
-            let is_partly = mark == Some(Mark::Some);
+            let is_removed = mark == Some(Mark::Removed);
+            let share = match mark {
+                Some(Mark::Some(has, of)) => Some(SharedString::from(format!("{has}/{of}"))),
+                _ => None,
+            };
+            let is_partly = share.is_some();
+            let name = match &share {
+                Some(share) => format!("{label} {share}").into(),
+                None => label.clone(),
+            };
             let choose = self.on_choose.clone();
             div()
                 .id(at)
@@ -289,7 +299,7 @@ impl RenderOnce for Choices {
                 } else {
                     Role::RadioButton
                 })
-                .aria_label(label.clone())
+                .aria_label(name)
                 .aria_toggled(if is_chosen {
                     Toggled::True
                 } else if is_partly {
@@ -305,7 +315,9 @@ impl RenderOnce for Choices {
                 .px(u(space::X3))
                 .rounded(u(radius::MD))
                 .border_1()
-                .border_color(if is_chosen || is_partly {
+                .border_color(if is_removed {
+                    it.danger
+                } else if is_chosen || is_partly {
                     it.primary_bg
                 } else {
                     it.border_control
@@ -331,13 +343,16 @@ impl RenderOnce for Choices {
                 .children(mark.map(|mark| {
                     let color = if is_chosen {
                         it.primary_fg
+                    } else if is_removed {
+                        it.danger
                     } else {
                         it.text_default
                     };
                     mark.render(!self.is_several, color)
                 }))
-                .when(mark == Some(Mark::Removed), Styled::line_through)
+                .when(is_removed, |this| this.text_color(it.danger).line_through())
                 .child(div().min_w_0().truncate().child(label))
+                .children(share.map(|it| div().flex_none().child(it)))
         });
         div()
             .id((self.id, self.at))

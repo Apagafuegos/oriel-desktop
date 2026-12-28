@@ -35,6 +35,8 @@ impl App {
         .unwrap();
         let services = runtime.handle();
         cx.update(oriel_ui::init);
+        // A click hits nothing where the vault has not opened yet.
+        cx.update(|cx| cx.set_reduce_motion(true));
         let ours = services.clone();
         let (shell, cx) = cx.add_window_view(|window, cx| Shell::new(Ok(ours), window, cx));
         let app = Self {

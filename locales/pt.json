@@ -232,7 +232,7 @@
   "organize.deleteFolder": "Excluir a pasta “{name}”? Os itens dela continuam no cofre.",
   "organize.deleteTag": "Excluir a etiqueta “{name}”? Os itens dela continuam no cofre.",
   "organize.merge": "Juntar",
-  "organize.mergeInto": "“{name}” já existe. Juntar?",
+  "organize.mergeInto": "Juntar “{from}” a “{name}”?",
   "organize.newFolder": "Nova pasta",
   "organize.rename": "Renomear",
   "organize.title": "Pastas e etiquetas",

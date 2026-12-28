@@ -232,7 +232,7 @@
   "organize.deleteFolder": "‘{name}’ 폴더를 삭제할까요? 항목은 보관함에 남습니다.",
   "organize.deleteTag": "‘{name}’ 태그를 삭제할까요? 항목은 보관함에 남습니다.",
   "organize.merge": "합치기",
-  "organize.mergeInto": "‘{name}’이(가) 이미 있습니다. 합칠까요?",
+  "organize.mergeInto": "‘{from}’을(를) ‘{name}’에 합칠까요?",
   "organize.newFolder": "새 폴더",
   "organize.rename": "이름 변경",
   "organize.title": "폴더 및 태그",

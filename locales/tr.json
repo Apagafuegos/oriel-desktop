@@ -232,7 +232,7 @@
   "organize.deleteFolder": "“{name}” klasörü silinsin mi? Öğeleri kasanızda kalır.",
   "organize.deleteTag": "“{name}” etiketi silinsin mi? Öğeleri kasanızda kalır.",
   "organize.merge": "Birleştir",
-  "organize.mergeInto": "“{name}” zaten var. Birleştirilsin mi?",
+  "organize.mergeInto": "“{from}”, “{name}” ile birleştirilsin mi?",
   "organize.newFolder": "Yeni klasör",
   "organize.rename": "Yeniden adlandır",
   "organize.title": "Klasörler ve etiketler",

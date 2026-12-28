@@ -232,7 +232,7 @@
   "organize.deleteFolder": "删除文件夹 “{name}”？其中的项目会保留在密码库中。",
   "organize.deleteTag": "删除标签 “{name}”？带有它的项目会保留在密码库中。",
   "organize.merge": "合并",
-  "organize.mergeInto": "“{name}” 已存在。要合并吗？",
+  "organize.mergeInto": "将“{from}”合并到“{name}”？",
   "organize.newFolder": "新建文件夹",
   "organize.rename": "重命名",
   "organize.title": "文件夹和标签",

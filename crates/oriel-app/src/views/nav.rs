@@ -21,6 +21,7 @@ pub enum Place {
     Kind(ItemKind),
     /// By its id.
     Folder(String),
+    NoFolder,
     Tag(String),
     Trash,
     /// These are no places of items.
@@ -78,6 +79,7 @@ impl Place {
             Self::Favorites => item.favorite,
             Self::Kind(kind) => item.kind == *kind,
             Self::Folder(id) => item.folder_id.as_ref() == Some(id),
+            Self::NoFolder => item.folder_id.is_none(),
             Self::Tag(tag) => item.tags.contains(tag),
             Self::Trash | Self::Agents | Self::Organize | Self::Settings => false,
         }
@@ -93,6 +95,7 @@ impl Place {
                 .iter()
                 .find(|it| it.id == *id)
                 .map_or_else(SharedString::default, |it| it.name.clone().into()),
+            Self::NoFolder => t(Text::EditNoFolder),
             Self::Tag(tag) => tag.clone().into(),
             Self::Trash => t(Text::NavTrash),
             Self::Agents => t(Text::AgentsTitle),
@@ -105,6 +108,10 @@ impl Place {
     pub fn is_in(&self, index: &Index) -> bool {
         match self {
             Self::Folder(id) => index.folders.iter().any(|it| it.id == *id),
+            // Without folders, it would be the same as everything.
+            Self::NoFolder => {
+                !index.folders.is_empty() && index.items.iter().any(|it| self.has(it))
+            }
             Self::Tag(_) => index.items.iter().any(|it| self.has(it)),
             _ => true,
         }
@@ -346,6 +353,10 @@ impl Nav {
             let place = Place::Folder(folder.id.clone());
             let name = folder.name.clone().into();
             places.push(self.place(("folder", at), FOLDER, name, place, cx));
+        }
+        if Place::NoFolder.is_in(&self.index) {
+            let name = t(Text::EditNoFolder);
+            places.push(self.place("no-folder", FOLDER, name, Place::NoFolder, cx));
         }
         let tags = self.index.tags();
         if !tags.is_empty() {
