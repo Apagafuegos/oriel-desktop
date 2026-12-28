@@ -176,7 +176,7 @@ fn demo() {
             "Amazon",
             "jane@example.com",
             "amazon.com",
-            json!({ "tags": ["shopping"] }),
+            json!({ "tags": ["Imported September 29 2025 23:50:24"] }),
         ),
         ("Discord", "jane84", "discord.com", json!({})),
         ("Reddit", "jane84", "reddit.com", json!({})),
@@ -190,7 +190,10 @@ fn demo() {
             "Booking.com",
             "jane@example.com",
             "booking.com",
-            json!({ "tags": ["travel"] }),
+            json!({
+                "folder_id": family,
+                "tags": ["Imported September 29 2025 23:50:24", "travel", "shared"],
+            }),
         ),
         (
             "Figma",
