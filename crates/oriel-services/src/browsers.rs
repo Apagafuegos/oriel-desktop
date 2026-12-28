@@ -3,7 +3,7 @@
 use std::path::Path;
 use std::sync::Arc;
 
-use oriel_bridge::{Bridge, BridgeError, Desk, Show};
+use oriel_bridge::{Bridge, BridgeError, Desk, SecurityEvent, Show};
 
 use crate::bridge::Events;
 use crate::service::{Event, LockReason};
@@ -44,11 +44,13 @@ impl Desk for OpenVault {
     fn show(&self, what: Show) {
         self.events.emit(Event::Show(what));
     }
+    // Without a desk for agents, none can be paired.
+    fn alarm(&self, _: SecurityEvent) {}
 }
 
 pub fn start(folder: &Path, endpoint: &Path, vault: Arc<Vault>, events: Events<Event>) -> Bridge {
     let desk = OpenVault { vault, events };
-    Bridge::start(folder, endpoint.to_owned(), Arc::new(desk))
+    Bridge::start(folder, endpoint.to_owned(), Arc::new(desk), None)
 }
 
 impl From<BridgeError> for ServiceError {

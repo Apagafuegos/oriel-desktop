@@ -267,8 +267,8 @@ async fn end_with_the_session(vault: Arc<Vault>, browsers: Bridge) {
 pub mod requests {
     use std::path::PathBuf;
 
-    use oriel_bridge::BridgeState;
     use oriel_bridge::manifests::{self, Installed};
+    use oriel_bridge::{BridgeState, PeerRole};
     use oriel_crypto::WrappingKey;
     use uuid::Uuid;
 
@@ -710,7 +710,7 @@ pub mod requests {
             tokio::task::spawn_blocking(manifests::register)
                 .await
                 .map_err(|_| ServiceError::Stopped)??;
-            it.browsers()?.start_pairing();
+            it.browsers()?.start_pairing(PeerRole::Browser);
             Ok(())
         }
     }
@@ -720,7 +720,7 @@ pub mod requests {
     impl Request<Service> for ConfirmPairing {
         type Reply = ();
         async fn run(self, it: Arc<Service>) -> Result<(), ServiceError> {
-            it.browsers()?.confirm_pairing();
+            it.browsers()?.confirm_pairing(PeerRole::Browser);
             Ok(())
         }
     }
@@ -729,7 +729,7 @@ pub mod requests {
     impl Request<Service> for CancelPairing {
         type Reply = ();
         async fn run(self, it: Arc<Service>) -> Result<(), ServiceError> {
-            it.browsers()?.cancel_pairing();
+            it.browsers()?.cancel_pairing(PeerRole::Browser);
             Ok(())
         }
     }
@@ -738,7 +738,7 @@ pub mod requests {
     impl Request<Service> for RemoveBrowser {
         type Reply = ();
         async fn run(self, it: Arc<Service>) -> Result<(), ServiceError> {
-            Ok(it.browsers()?.remove(&self.0)?)
+            Ok(it.browsers()?.remove(PeerRole::Browser, &self.0)?)
         }
     }
 

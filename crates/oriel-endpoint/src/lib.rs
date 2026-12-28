@@ -41,6 +41,8 @@ pub enum EndpointError {
 pub enum Hello {
     /// The relay speaks for a browser, whose name is only for people.
     Browser { name: String },
+    /// A machine with agents that is this computer itself. The name counts only while it is paired.
+    Agent { name: String },
     /// The user has started the app again, and wants to see the one that runs.
     Show(Show),
 }

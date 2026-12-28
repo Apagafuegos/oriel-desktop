@@ -8,7 +8,9 @@ use std::time::Duration;
 
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
-use oriel_bridge::{Bridge, BridgeState, Desk, Pairing, PairingProblem, Show};
+use oriel_bridge::{
+    Bridge, BridgeState, Desk, Pairing, PairingProblem, PeerRole, SecurityEvent, Show,
+};
 use oriel_crypto::{SessionMetadata, UserKey};
 use oriel_endpoint::{Hello, Stream, connect, read_message, write_message};
 use oriel_ipc_proto::{
@@ -49,6 +51,9 @@ impl Desk for App {
     fn show(&self, _: Show) {
         self.shown.fetch_add(1, Ordering::SeqCst);
     }
+    fn alarm(&self, event: SecurityEvent) {
+        panic!("{event:?}");
+    }
 }
 
 struct Setup {
@@ -66,7 +71,7 @@ impl Setup {
             shown: AtomicUsize::new(0),
         });
         let endpoint = folder.path().join("run");
-        let bridge = Bridge::start(folder.path(), endpoint.clone(), app.clone());
+        let bridge = Bridge::start(folder.path(), endpoint.clone(), app.clone(), None);
         while connect(&endpoint).await.is_err() {
             tokio::task::yield_now().await;
         }
@@ -144,17 +149,17 @@ impl Extension {
     }
     /// Pairs, and both users say yes.
     async fn pair(&mut self, setup: &Setup) -> Channel {
-        setup.bridge.start_pairing();
+        setup.bridge.start_pairing(PeerRole::Browser);
         let mut channel = self.connect(setup).await.unwrap();
         let words = channel.transport.fingerprint();
         let shown = Pairing::Comparing {
             words,
-            browser: "Firefox".into(),
+            name: "Firefox".into(),
             is_confirmed: false,
         };
         setup.until(|it| it.pairing.as_ref() == Some(&shown)).await;
         channel.hello().await;
-        setup.bridge.confirm_pairing();
+        setup.bridge.confirm_pairing(PeerRole::Browser);
         assert!(channel.is_greeted().await);
         self.desktop = Some(channel.transport.peer_id().clone());
         setup
@@ -246,7 +251,7 @@ async fn pairing_allows_one_try() {
     drop(known.pair(&setup).await);
 
     // Gives up when it has seen the second message, as somebody who guesses would.
-    setup.bridge.start_pairing();
+    setup.bridge.start_pairing(PeerRole::Browser);
     let mut stream = dial(&setup).await;
     let (_, first) = initiator_start(&Extension::new().identity).unwrap();
     send(&mut stream, &first).await;
@@ -258,7 +263,7 @@ async fn pairing_allows_one_try() {
     assert!(late.hear().await.is_none());
 
     // A browser that is paired already does not take the try away.
-    setup.bridge.start_pairing();
+    setup.bridge.start_pairing(PeerRole::Browser);
     let _known = known.meet(&setup).await;
     assert_eq!(setup.bridge.state().pairing, Some(Pairing::Waiting));
 
@@ -274,7 +279,7 @@ async fn pairing_allows_one_try() {
 #[tokio::test]
 async fn pairing_ends_if_the_browser_does_not_wait() {
     let setup = Setup::new().await;
-    setup.bridge.start_pairing();
+    setup.bridge.start_pairing(PeerRole::Browser);
     let mut eager = Extension::new().connect(&setup).await.unwrap();
     eager.ask("1").await;
     assert!(eager.hear().await.is_none());
@@ -287,13 +292,13 @@ async fn pairing_ends_if_the_browser_does_not_wait() {
 #[tokio::test]
 async fn pairing_needs_a_yes_here_too() {
     let setup = Setup::new().await;
-    setup.bridge.start_pairing();
+    setup.bridge.start_pairing(PeerRole::Browser);
     let mut extension = Extension::new().connect(&setup).await.unwrap();
     extension.hello().await;
     setup
         .until(|it| matches!(it.pairing, Some(Pairing::Comparing { .. })))
         .await;
-    setup.bridge.cancel_pairing();
+    setup.bridge.cancel_pairing(PeerRole::Browser);
     assert!(extension.hear().await.is_none());
     assert_eq!(setup.bridge.state(), BridgeState::default());
 }
@@ -370,7 +375,7 @@ async fn a_removed_browser_is_cut_off_at_once() {
     let mut extension = Extension::new();
     let mut channel = extension.pair(&setup).await;
     let id = setup.bridge.state().browsers[0].id.clone();
-    setup.bridge.remove(&id).unwrap();
+    setup.bridge.remove(PeerRole::Browser, &id).unwrap();
     assert!(channel.hear().await.is_none());
     assert!(extension.connect(&setup).await.is_none());
     assert!(setup.bridge.state().browsers.is_empty());
