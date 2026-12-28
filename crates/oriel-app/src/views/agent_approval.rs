@@ -7,6 +7,7 @@ use oriel_services::{Proof, Secret, ServiceError, Shortcut};
 use oriel_ui::gpui::prelude::*;
 use oriel_ui::gpui::{
     AnyElement, App, Context, Entity, EventEmitter, Role, SharedString, Subscription, Window, div,
+    px,
 };
 use oriel_ui::keymap::GoBack;
 use oriel_ui::{
@@ -25,6 +26,8 @@ impl EventEmitter<Decided> for AgentApproval {}
 
 const ACCESS: [Access; 2] = [Access::Read, Access::ReadAndChange];
 const LASTS: [Lasts; 3] = [Lasts::Once, Lasts::Today, Lasts::Always];
+/// Below this height, a window is low.
+const LOW: f32 = 600.0;
 
 pub fn access_name(access: Access) -> SharedString {
     t(match access {
@@ -346,7 +349,14 @@ impl AgentApproval {
 }
 
 impl Render for AgentApproval {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        // A low window has less air, so that the logins keep their place.
+        let is_low = window.viewport_size().height < px(LOW);
+        let (gap, padding, around) = if is_low {
+            (space::X2, space::X4, space::X2)
+        } else {
+            (space::X4, space::X6, space::X4)
+        };
         let it = palette(cx);
         let title = self.title();
         let is_shown = self.is_shown;
@@ -387,7 +397,8 @@ impl Render for AgentApproval {
             .flex()
             .flex_none()
             .gap(u(space::X3))
-            .child(icon("state.agentActive", it.text_muted))
+            // In the middle of the first line, however many the title has.
+            .child(icon("state.agentActive", it.text_muted).mt(u(space::X1)))
             .child(
                 div()
                     .id("approval-title")
@@ -397,18 +408,17 @@ impl Render for AgentApproval {
                     .min_w_0()
                     .child(title.clone()),
             );
-        // In a small window, this part scrolls and the answer stays in sight.
+        // In a small window, this part scrolls. What the answer says yes to stays in sight.
         let body = div()
             .id("approval-body")
             .flex()
             .flex_col()
             .flex_shrink(1.0)
-            .min_h_0()
+            .min_h(u(Px(64.0)))
             .overflow_y_scroll()
             .gap(u(space::X4))
             .child(facts)
-            .children(self.quote(cx))
-            .children(self.choices(cx));
+            .children(self.quote(cx));
         let answer = div()
             .flex()
             .flex_none()
@@ -439,8 +449,9 @@ impl Render for AgentApproval {
             .w_full()
             .max_w(u(Px(440.0)))
             .max_h_full()
-            .gap(u(space::X4))
-            .p(u(space::X6))
+            .overflow_y_scroll()
+            .gap(u(gap))
+            .p(u(padding))
             .rounded(u(radius::XL))
             .border_1()
             .border_color(it.border_divider)
@@ -448,6 +459,14 @@ impl Render for AgentApproval {
             .shadow_lg()
             .child(head)
             .child(body)
+            .child(
+                div()
+                    .flex()
+                    .flex_none()
+                    .flex_col()
+                    .gap(u(gap))
+                    .children(self.choices(cx)),
+            )
             .child(
                 div()
                     .flex_none()
@@ -468,7 +487,7 @@ impl Render for AgentApproval {
             .flex()
             .items_center()
             .justify_center()
-            .p(u(space::X4))
+            .p(u(around))
             .bg(it.rail_base.opacity(0.5))
             .child(card)
     }

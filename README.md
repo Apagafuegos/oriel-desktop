@@ -79,7 +79,7 @@ This puts the package for the system it runs on into `dist`. A tag such as `v0.1
 |---|---|
 | `oriel-app` | The window and its views |
 | `oriel-ui` | The look, the controls and the shortcuts. The only crate that depends on GPUI |
-| `oriel-services` | Account, vault, search and synchronization, on threads of their own |
+| `oriel-services` | Account, vault, search and synchronization, on threads of their own. Also decides what agents may do with logins, and keeps the record of it |
 | `oriel-bridge` | The other end of the extension: pairing, unlocking together, open and fill. Also pairs machines with agents, which can do none of that |
 | `oriel-nm-host` | The small program that browsers start, which passes messages between the extension and the app |
 | `oriel-endpoint` | The socket or pipe between that program and the app |
