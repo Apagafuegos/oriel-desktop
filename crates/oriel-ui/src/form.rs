@@ -3,7 +3,9 @@
 use std::rc::Rc;
 
 use gpui::prelude::*;
-use gpui::{App, Context, ElementId, Entity, Focusable, Role, SharedString, Toggled, Window, div};
+use gpui::{
+    App, Context, Div, ElementId, Entity, Focusable, Hsla, Role, SharedString, Toggled, Window, div,
+};
 use gpui_component::input::{Textarea, TextareaState};
 use oriel_theme::{Px, radius, space, typography};
 
@@ -107,31 +109,37 @@ impl Checkbox {
     }
 }
 
+/// The square of a [`Checkbox`], for something that is clicked itself.
+#[must_use]
+pub fn check(is_on: bool, cx: &App) -> Div {
+    let it = palette(cx);
+    div()
+        .flex()
+        .flex_none()
+        .items_center()
+        .justify_center()
+        .size(u(Px(20.0)))
+        .rounded(u(radius::SM))
+        .border_1()
+        .border_color(if is_on {
+            it.primary_bg
+        } else {
+            it.border_control
+        })
+        .bg(if is_on {
+            it.primary_bg
+        } else {
+            it.surface_raised
+        })
+        .when(is_on, |this| {
+            this.child(icon("action.confirm", it.primary_fg).size(u(Px(14.0))))
+        })
+}
+
 impl RenderOnce for Checkbox {
     fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
         let it = palette(cx);
         let (is_on, run) = (self.is_on, self.on_toggle);
-        let square = div()
-            .flex()
-            .flex_none()
-            .items_center()
-            .justify_center()
-            .size(u(Px(20.0)))
-            .rounded(u(radius::SM))
-            .border_1()
-            .border_color(if is_on {
-                it.primary_bg
-            } else {
-                it.border_control
-            })
-            .bg(if is_on {
-                it.primary_bg
-            } else {
-                it.surface_raised
-            })
-            .when(is_on, |this| {
-                this.child(icon("action.confirm", it.primary_fg).size(u(Px(14.0))))
-            });
         div()
             .id(self.id)
             .role(Role::CheckBox)
@@ -146,8 +154,48 @@ impl RenderOnce for Checkbox {
             .cursor_pointer()
             .focus_visible(move |this| this.shadow(focus_ring(it.focus, it.surface_base)))
             .on_click(move |_, window, cx| run(!is_on, window, cx))
-            .child(square)
+            .child(check(is_on, cx))
             .child(div().typeset(&typography::BODY).min_w_0().child(self.label))
+    }
+}
+
+/// How an option of [`Choices`] is for the things that it is about.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Mark {
+    None,
+    /// For some of them.
+    Some,
+    All,
+    /// For all, once the user saves.
+    Added,
+    /// For none, once the user saves.
+    Removed,
+}
+
+impl Mark {
+    /// Always as wide, so that nothing moves under the pointer.
+    fn render(self, is_round: bool, color: Hsla) -> Div {
+        let place = div()
+            .flex()
+            .flex_none()
+            .items_center()
+            .justify_center()
+            .size(u(Px(12.0)));
+        let image = match self {
+            Self::None => {
+                let empty = div()
+                    .size(u(Px(10.0)))
+                    .rounded(u(if is_round { Px(5.0) } else { Px(2.0) }))
+                    .border_1()
+                    .border_color(color.opacity(0.6));
+                return place.child(empty);
+            }
+            Self::Some => return place.child(div().w(u(Px(10.0))).h(u(Px(2.0))).bg(color)),
+            Self::All => "action.confirm",
+            Self::Added => "action.add",
+            Self::Removed => "action.close",
+        };
+        place.child(icon(image, color).size(u(Px(12.0))))
     }
 }
 
@@ -162,6 +210,7 @@ pub struct Choices {
     options: Vec<SharedString>,
     chosen: Vec<usize>,
     disabled: Vec<usize>,
+    marks: Vec<Mark>,
     is_several: bool,
     is_label_hidden: bool,
     on_choose: OnChoose,
@@ -183,6 +232,7 @@ impl Choices {
             options,
             chosen: chosen.into_iter().collect(),
             disabled: Vec::new(),
+            marks: Vec::new(),
             is_several: false,
             is_label_hidden: false,
             on_choose: Rc::new(on_choose),
@@ -204,6 +254,17 @@ impl Choices {
         self
     }
 
+    /// For several things at once: how it is for all of them, instead of what is chosen. One for
+    /// each option.
+    #[must_use]
+    pub fn marks(mut self, marks: Vec<Mark>) -> Self {
+        let on = marks.iter().enumerate();
+        let on = on.filter(|it| matches!(it.1, Mark::All | Mark::Added));
+        self.chosen = on.map(|it| it.0).collect();
+        self.marks = marks;
+        self
+    }
+
     /// Only for people who cannot see that the options say it already.
     #[must_use]
     pub const fn label_hidden(mut self) -> Self {
@@ -218,6 +279,8 @@ impl RenderOnce for Choices {
         let options = self.options.into_iter().enumerate().map(|(at, label)| {
             let is_chosen = self.chosen.contains(&at);
             let is_disabled = self.disabled.contains(&at);
+            let mark = self.marks.get(at).copied();
+            let is_partly = mark == Some(Mark::Some);
             let choose = self.on_choose.clone();
             div()
                 .id(at)
@@ -229,6 +292,8 @@ impl RenderOnce for Choices {
                 .aria_label(label.clone())
                 .aria_toggled(if is_chosen {
                     Toggled::True
+                } else if is_partly {
+                    Toggled::Mixed
                 } else {
                     Toggled::False
                 })
@@ -236,10 +301,11 @@ impl RenderOnce for Choices {
                 .items_center()
                 .min_h(u(space::X8))
                 .max_w_full()
+                .gap(u(space::X2))
                 .px(u(space::X3))
                 .rounded(u(radius::MD))
                 .border_1()
-                .border_color(if is_chosen {
+                .border_color(if is_chosen || is_partly {
                     it.primary_bg
                 } else {
                     it.border_control
@@ -262,6 +328,15 @@ impl RenderOnce for Choices {
                     .focus_visible(move |this| this.shadow(focus_ring(it.focus, it.surface_base)))
                     .on_click(move |_, window, cx| choose(at, window, cx))
                 })
+                .children(mark.map(|mark| {
+                    let color = if is_chosen {
+                        it.primary_fg
+                    } else {
+                        it.text_default
+                    };
+                    mark.render(!self.is_several, color)
+                }))
+                .when(mark == Some(Mark::Removed), Styled::line_through)
                 .child(div().min_w_0().truncate().child(label))
         });
         div()

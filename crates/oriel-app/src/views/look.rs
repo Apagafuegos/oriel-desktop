@@ -117,7 +117,7 @@ pub fn short_labels(item: &ItemSummary, index: &Index, cx: &App) -> Option<Div> 
         let count = count
             .text_color(palette(cx).text_muted)
             .child(format!("+{more}"));
-        let line = div().flex().items_center().max_w_full().gap(u(space::X1));
+        let line = div().flex().items_center().gap(u(space::X1));
         lines.push(line.child(last).child(count));
     }
     lines.extend(folder);
@@ -127,5 +127,7 @@ pub fn short_labels(item: &ItemSummary, index: &Index, cx: &App) -> Option<Div> 
         .flex_none()
         .items_end()
         .gap(u(Px(3.0)));
+    // At the end of the stack, a long name would otherwise reach over what is before it.
+    let lines: Vec<_> = lines.into_iter().map(Styled::max_w_full).collect();
     (!lines.is_empty()).then(|| stack.children(lines))
 }

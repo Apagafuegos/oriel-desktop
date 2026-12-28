@@ -227,7 +227,37 @@ fn from_a_new_account_to_a_locked_vault() {
     import.update(cx, |it, cx| it.import(cx));
     open.update_in(cx, |it, window, cx| it.go(Place::All, window, cx));
     wait(cx, |cx| names(cx).contains(&"zoo.example".to_owned()));
-    drop((open, before, import));
+    drop((before, import));
+
+    // Many items at once, found with two searches.
+    let tags = |cx: &VisualTestContext| open.read_with(cx, |it, _| it.tags());
+    for word in ["zoo", "library"] {
+        cx.simulate_keystrokes(&secondary("f"));
+        cx.simulate_input(word);
+        assert_eq!(names(cx).len(), 1);
+        open.update_in(cx, |it, window, cx| it.pick_all(window, cx));
+        // Clears the search and keeps what is picked.
+        cx.simulate_keystrokes("escape");
+        assert!(names(cx).len() > 1);
+    }
+    let picking = open.read_with(cx, |it, _| it.picking()).unwrap();
+    picking.update(cx, |it, cx| it.want_tag("fun", cx));
+    drop(picking);
+    cx.simulate_keystrokes(&secondary("s"));
+    wait(cx, |cx| tags(cx) == [("fun".to_owned(), 2)]);
+    assert!(open.read_with(cx, |it, _| it.picking()).is_none());
+
+    open.update_in(cx, |it, window, cx| it.go(Place::Organize, window, cx));
+    let organizer = open.read_with(cx, |it, _| it.organizer()).unwrap();
+    organizer.update_in(cx, |it, window, cx| {
+        it.rename_tag_to("fun", "Free time", window, cx);
+    });
+    drop(organizer);
+    wait(cx, |cx| tags(cx) == [("Free time".to_owned(), 2)]);
+    // Back to the items, and nothing is picked any more.
+    cx.simulate_keystrokes("escape");
+    assert!(open.read_with(cx, |it, _| it.organizer()).is_none());
+    drop(open);
 
     cx.simulate_keystrokes(&secondary("l"));
     wait(cx, |cx| is_locked(&shell, cx));

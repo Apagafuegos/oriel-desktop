@@ -7,7 +7,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
-use oriel_client::{ApiRequest, Import, LocalVault, Session, Sync};
+use oriel_client::{ApiRequest, Arrange, Import, LocalVault, Session, Sync};
 use oriel_crypto::{SecretVec, SessionMetadata, UserKey, UserSubkeys};
 use oriel_domain::models::{ItemKind, ItemSummary, VaultItem};
 use oriel_domain::totp::{parse_otp, totp_at};
@@ -38,6 +38,22 @@ pub struct Index {
     pub damaged: usize,
 }
 
+impl Index {
+    /// Every tag by name, and how many items outside the trash have it.
+    #[must_use]
+    pub fn tags(&self) -> Vec<(&str, usize)> {
+        let mut counts: HashMap<&str, usize> = HashMap::new();
+        for item in self.items.iter().filter(|it| it.deleted_at.is_none()) {
+            for tag in &item.tags {
+                *counts.entry(tag).or_default() += 1;
+            }
+        }
+        let mut tags: Vec<_> = counts.into_iter().collect();
+        tags.sort_by_cached_key(|it| (it.0.to_lowercase(), it.0));
+        tags
+    }
+}
+
 #[derive(Clone, PartialEq, Eq)]
 pub struct FolderName {
     pub id: String,
@@ -65,6 +81,17 @@ struct Open {
     fresh_key: Option<(UserKey, Instant)>,
     /// What the user may import. Has secrets, so it goes with the rest.
     import: Option<Import>,
+}
+
+/// A change to the folders and tags themselves. The items stay, whatever happens to these. A name
+/// that another one has already makes the two one.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Organize {
+    CreateFolder(String),
+    RenameFolder { id: String, name: String },
+    DeleteFolder(String),
+    RenameTag { tag: String, name: String },
+    DeleteTag(String),
 }
 
 /// What a file of another password manager would add.
@@ -331,6 +358,49 @@ impl Vault {
 
     pub fn restore(&self, item_id: &str) -> Result<(), ServiceError> {
         self.with(|open| Ok(open.vault.restore(item_id, now_ms())?))
+    }
+
+    /// Sorts many items at once. A `new_folder` is made first, and they go there. Returns how many
+    /// have changed.
+    pub fn arrange(
+        &self,
+        ids: &[String],
+        mut change: Arrange,
+        new_folder: Option<&str>,
+    ) -> Result<usize, ServiceError> {
+        self.with(|open| {
+            if let Some(name) = new_folder {
+                change.folder = Some(Some(open.vault.create_folder(name, now_ms())?));
+            }
+            Ok(open.vault.arrange(ids, &change, now_ms())?)
+        })
+    }
+
+    pub fn trash_all(&self, ids: &[String]) -> Result<usize, ServiceError> {
+        self.with(|open| Ok(open.vault.trash_all(ids, now_ms())?))
+    }
+
+    pub fn restore_all(&self, ids: &[String]) -> Result<usize, ServiceError> {
+        self.with(|open| {
+            for id in ids {
+                open.vault.restore(id, now_ms())?;
+            }
+            Ok(ids.len())
+        })
+    }
+
+    pub fn organize(&self, change: &Organize) -> Result<(), ServiceError> {
+        self.with(|open| {
+            let (vault, now) = (&mut open.vault, now_ms());
+            match change {
+                Organize::CreateFolder(name) => vault.create_folder(name, now).map(drop),
+                Organize::RenameFolder { id, name } => vault.rename_folder(id, name, now).map(drop),
+                Organize::DeleteFolder(id) => vault.delete_folder(id, now),
+                Organize::RenameTag { tag, name } => vault.rename_tag(tag, name, now).map(drop),
+                Organize::DeleteTag(tag) => vault.delete_tag(tag, now).map(drop),
+            }?;
+            Ok(())
+        })
     }
 
     /// Reads a file, and stores nothing yet.

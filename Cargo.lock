@@ -356,7 +356,7 @@ dependencies = [
  "futures-util",
  "getrandom 0.4.4",
  "serde",
- "zbus 6.8.0",
+ "zbus 6.9.0",
 ]
 
 [[package]]
@@ -4573,7 +4573,7 @@ dependencies = [
  "mac-notification-sys",
  "serde",
  "tauri-winrt-notification",
- "zbus 6.8.0",
+ "zbus 6.9.0",
 ]
 
 [[package]]
@@ -5105,7 +5105,7 @@ dependencies = [
  "serde_bytes",
  "sha2 0.11.3",
  "subtle",
- "zbus 6.8.0",
+ "zbus 6.9.0",
  "zeroize",
  "zgvariant",
 ]
@@ -5201,8 +5201,8 @@ dependencies = [
 
 [[package]]
 name = "oriel-agent-proto"
-version = "0.9.0"
-source = "git+https://github.com/Apagafuegos/oriel-core?rev=f822afc#f822afce908dd771b00ffbf49faeed2eaf8bbc2a"
+version = "0.10.0"
+source = "git+https://github.com/Apagafuegos/oriel-core?rev=f3ea3e9#f3ea3e9e8a50e1a68104aecac397858d92c072b2"
 dependencies = [
  "oriel-domain",
  "oriel-ipc-proto",
@@ -5213,7 +5213,7 @@ dependencies = [
 
 [[package]]
 name = "oriel-app"
-version = "0.2.1"
+version = "0.3.0"
 dependencies = [
  "base64 0.22.1",
  "jiff 1.1.1",
@@ -5232,7 +5232,7 @@ dependencies = [
 
 [[package]]
 name = "oriel-bridge"
-version = "0.2.1"
+version = "0.3.0"
 dependencies = [
  "base64 0.22.1",
  "dirs",
@@ -5251,8 +5251,8 @@ dependencies = [
 
 [[package]]
 name = "oriel-client"
-version = "0.9.0"
-source = "git+https://github.com/Apagafuegos/oriel-core?rev=f822afc#f822afce908dd771b00ffbf49faeed2eaf8bbc2a"
+version = "0.10.0"
+source = "git+https://github.com/Apagafuegos/oriel-core?rev=f3ea3e9#f3ea3e9e8a50e1a68104aecac397858d92c072b2"
 dependencies = [
  "base64ct",
  "getrandom 0.4.4",
@@ -5268,8 +5268,8 @@ dependencies = [
 
 [[package]]
 name = "oriel-crypto"
-version = "0.9.0"
-source = "git+https://github.com/Apagafuegos/oriel-core?rev=f822afc#f822afce908dd771b00ffbf49faeed2eaf8bbc2a"
+version = "0.10.0"
+source = "git+https://github.com/Apagafuegos/oriel-core?rev=f3ea3e9#f3ea3e9e8a50e1a68104aecac397858d92c072b2"
 dependencies = [
  "argon2",
  "blake2",
@@ -5296,8 +5296,8 @@ dependencies = [
 
 [[package]]
 name = "oriel-domain"
-version = "0.9.0"
-source = "git+https://github.com/Apagafuegos/oriel-core?rev=f822afc#f822afce908dd771b00ffbf49faeed2eaf8bbc2a"
+version = "0.10.0"
+source = "git+https://github.com/Apagafuegos/oriel-core?rev=f3ea3e9#f3ea3e9e8a50e1a68104aecac397858d92c072b2"
 dependencies = [
  "aes",
  "argon2",
@@ -5322,7 +5322,7 @@ dependencies = [
 
 [[package]]
 name = "oriel-endpoint"
-version = "0.2.1"
+version = "0.3.0"
 dependencies = [
  "dirs",
  "rustix",
@@ -5335,8 +5335,8 @@ dependencies = [
 
 [[package]]
 name = "oriel-holder"
-version = "0.9.0"
-source = "git+https://github.com/Apagafuegos/oriel-core?rev=f822afc#f822afce908dd771b00ffbf49faeed2eaf8bbc2a"
+version = "0.10.0"
+source = "git+https://github.com/Apagafuegos/oriel-core?rev=f3ea3e9#f3ea3e9e8a50e1a68104aecac397858d92c072b2"
 dependencies = [
  "aho-corasick",
  "base64 0.22.1",
@@ -5364,8 +5364,8 @@ dependencies = [
 
 [[package]]
 name = "oriel-ipc-proto"
-version = "0.9.0"
-source = "git+https://github.com/Apagafuegos/oriel-core?rev=f822afc#f822afce908dd771b00ffbf49faeed2eaf8bbc2a"
+version = "0.10.0"
+source = "git+https://github.com/Apagafuegos/oriel-core?rev=f3ea3e9#f3ea3e9e8a50e1a68104aecac397858d92c072b2"
 dependencies = [
  "chacha20poly1305",
  "hkdf 0.13.0",
@@ -5379,7 +5379,7 @@ dependencies = [
 
 [[package]]
 name = "oriel-nm-host"
-version = "0.2.1"
+version = "0.3.0"
 dependencies = [
  "oriel-endpoint",
  "serde_json",
@@ -5390,7 +5390,7 @@ dependencies = [
 
 [[package]]
 name = "oriel-platform"
-version = "0.2.1"
+version = "0.3.0"
 dependencies = [
  "arboard",
  "ashpd 0.14.3",
@@ -5401,13 +5401,13 @@ dependencies = [
  "rustix",
  "thiserror 2.0.24",
  "tokio",
- "zbus 6.8.0",
+ "zbus 6.9.0",
  "zeroize",
 ]
 
 [[package]]
 name = "oriel-services"
-version = "0.2.1"
+version = "0.3.0"
 dependencies = [
  "base64 0.22.1",
  "futures-util",
@@ -5436,8 +5436,8 @@ dependencies = [
 
 [[package]]
 name = "oriel-store"
-version = "0.9.0"
-source = "git+https://github.com/Apagafuegos/oriel-core?rev=f822afc#f822afce908dd771b00ffbf49faeed2eaf8bbc2a"
+version = "0.10.0"
+source = "git+https://github.com/Apagafuegos/oriel-core?rev=f3ea3e9#f3ea3e9e8a50e1a68104aecac397858d92c072b2"
 dependencies = [
  "oriel-crypto",
  "oriel-domain",
@@ -5456,7 +5456,7 @@ source = "git+https://github.com/Apagafuegos/oriel-design?tag=v1.0.0#6207b927606
 
 [[package]]
 name = "oriel-ui"
-version = "0.2.1"
+version = "0.3.0"
 dependencies = [
  "gpui",
  "gpui-component",
@@ -9590,9 +9590,9 @@ dependencies = [
 
 [[package]]
 name = "zbus"
-version = "6.8.0"
+version = "6.9.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "9aefdaeb64fd23280fd64bb0a13426ee68489806517c05b2702156b0c7199882"
+checksum = "e4adc72f1c326825fe21d3f56b348c70f0c300910f33154204b9b661f0803142"
 dependencies = [
  "async-trait",
  "bitflags 2.13.2",
@@ -9609,7 +9609,7 @@ dependencies = [
  "uuid",
  "windows-sys 0.101.0",
  "winnow 1.0.5",
- "zbus_macros 6.8.0",
+ "zbus_macros 6.9.0",
  "zbus_utils",
  "zcheapstr",
  "zocket",
@@ -9658,9 +9658,9 @@ dependencies = [
 
 [[package]]
 name = "zbus_macros"
-version = "6.8.0"
+version = "6.9.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "1dfa059ddc1df07102fa4990cce0fa04b784ed11da0633e4ef77b0fdf088b9e8"
+checksum = "20a1d9475002d1c9c4384c132dc115c530a26780472885d271202e1c7366e375"
 dependencies = [
  "proc-macro2",
  "quote",

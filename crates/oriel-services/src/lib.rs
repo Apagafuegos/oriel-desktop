@@ -29,6 +29,7 @@ pub use oriel_bridge::manifests::{Installed, unregister as unregister_browsers};
 pub use oriel_bridge::{
     Asking, BridgeState, Browser, EndpointError, Machine, Pairing, PairingProblem, Show, endpoint,
 };
+pub use oriel_client::Arrange;
 pub use oriel_domain::SecretString;
 pub use oriel_domain::generator;
 pub use oriel_domain::models::{self, ItemKind, ItemSummary};
@@ -37,7 +38,7 @@ pub use preferences::Preferences;
 pub use proof::Proof;
 pub use search::Search;
 pub use service::{AccountState, BiometricSetup, Event, LockReason, Service, requests};
-pub use vault::{Code, FolderName, Found, Index};
+pub use vault::{Code, FolderName, Found, Index, Organize};
 
 /// Lets the app that runs already come to the front. Returns whether there is one.
 #[must_use]
