@@ -3,8 +3,8 @@
 use std::time::Duration;
 
 use oriel_services::requests::{
-    CancelBiometrics, CancelSignIn, RefuseBrowser, Register, SecondFactor, SignIn, Unlock,
-    UnlockWithBiometrics, seconds_until,
+    CancelBiometrics, CancelSignIn, RefuseBrowser, Register, SecondFactor, SignIn, StopAgents,
+    Unlock, UnlockWithBiometrics, seconds_until,
 };
 use oriel_services::{Asking, Method, Secret, ServiceError, Shortcut, SignInStep};
 use oriel_ui::gpui::prelude::*;
@@ -18,6 +18,7 @@ use oriel_ui::{
 
 use super::eye;
 use crate::Services;
+use crate::shared::{Agents, Shared};
 use crate::texts::{Message, Text, error_text, m, named, seconds, t};
 
 /// From here on there is room for the side with the logo.
@@ -62,6 +63,7 @@ pub struct Door {
     retry_at: Option<i64>,
     /// Goes up when the user leaves a step, so that an answer to it no longer counts.
     visit: u64,
+    agents: Entity<Agents>,
     _enter: Vec<Subscription>,
 }
 
@@ -87,8 +89,11 @@ impl Door {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
+        let agents = Shared::of(&services, cx).agents;
+        cx.observe(&agents, |_, _, cx| cx.notify()).detach();
         let mut this = Self {
             services,
+            agents,
             step: Step::SignIn,
             server: text_input(window, cx),
             email: text_input(window, cx),
@@ -190,6 +195,21 @@ impl Door {
             },
         );
         Some(too.into_any_element())
+    }
+
+    /// Some logins may outlast the vault. Ending that needs no password.
+    fn stop_agents(&self, cx: &Context<Self>) -> Option<Button> {
+        if self.agents.read(cx).state.approvals.is_empty() {
+            return None;
+        }
+        let stop = Button::new("stop-agents", t(Text::AgentsStop), ButtonKind::Quiet);
+        Some(
+            stop.icon("action.stopAgent")
+                .on_click(cx.listener(|this, _, _, cx| {
+                    let stop = this.services.call(StopAgents);
+                    cx.background_spawn(stop).detach();
+                })),
+        )
     }
 
     fn fields(&self) -> [&Entity<InputState>; 5] {
@@ -675,7 +695,14 @@ impl Render for Door {
                     .on_click(cx.listener(|this, _, window, cx| this.submit(window, cx))),
             )
             .children(touch)
-            .child(div().flex().flex_col().items_center().children(ways));
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .items_center()
+                    .children(ways)
+                    .children(self.stop_agents(cx)),
+            );
         div()
             .flex()
             .size_full()

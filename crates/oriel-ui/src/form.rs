@@ -161,6 +161,7 @@ pub struct Choices {
     label: SharedString,
     options: Vec<SharedString>,
     chosen: Vec<usize>,
+    disabled: Vec<usize>,
     is_several: bool,
     is_label_hidden: bool,
     on_choose: OnChoose,
@@ -181,6 +182,7 @@ impl Choices {
             label: label.into(),
             options,
             chosen: chosen.into_iter().collect(),
+            disabled: Vec::new(),
             is_several: false,
             is_label_hidden: false,
             on_choose: Rc::new(on_choose),
@@ -192,6 +194,13 @@ impl Choices {
     pub fn several(mut self, chosen: Vec<usize>) -> Self {
         self.chosen = chosen;
         self.is_several = true;
+        self
+    }
+
+    /// Those that are there, but cannot be chosen this time.
+    #[must_use]
+    pub fn disabled(mut self, disabled: Vec<usize>) -> Self {
+        self.disabled = disabled;
         self
     }
 
@@ -208,6 +217,7 @@ impl RenderOnce for Choices {
         let it = palette(cx);
         let options = self.options.into_iter().enumerate().map(|(at, label)| {
             let is_chosen = self.chosen.contains(&at);
+            let is_disabled = self.disabled.contains(&at);
             let choose = self.on_choose.clone();
             div()
                 .id(at)
@@ -240,13 +250,18 @@ impl RenderOnce for Choices {
                         this.bg(it.primary_bg).text_color(it.primary_fg)
                     } else {
                         this.bg(it.surface_raised)
-                            .hover(move |this| this.bg(it.surface_subtle))
                     }
                 })
-                .tab_index(0)
-                .cursor_pointer()
-                .focus_visible(move |this| this.shadow(focus_ring(it.focus, it.surface_base)))
-                .on_click(move |_, window, cx| choose(at, window, cx))
+                .when(is_disabled, |this| this.opacity(0.5))
+                .when(!is_disabled, |this| {
+                    this.when(!is_chosen, |this| {
+                        this.hover(move |this| this.bg(it.surface_subtle))
+                    })
+                    .tab_index(0)
+                    .cursor_pointer()
+                    .focus_visible(move |this| this.shadow(focus_ring(it.focus, it.surface_base)))
+                    .on_click(move |_, window, cx| choose(at, window, cx))
+                })
                 .child(div().min_w_0().truncate().child(label))
         });
         div()

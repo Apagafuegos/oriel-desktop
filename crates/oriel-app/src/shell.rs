@@ -1,4 +1,5 @@
-//! The window: shows the door or the vault, and asks whether a browser may be unlocked.
+//! The window: shows the door or the vault, and asks whether a browser may be unlocked, or whether
+//! an agent may use a login.
 
 use oriel_services::requests::{AllowBrowser, GetState};
 use oriel_services::{AccountState, Asking, Event, LockReason, Proof};
@@ -11,6 +12,7 @@ use oriel_ui::{Appearance, Typeset, palette, set_appearance, space, typography, 
 use crate::Services;
 use crate::shared::Shared;
 use crate::texts::{Text, error_text, t};
+use crate::views::agent_approval::{self, AgentApproval};
 use crate::views::door::{Door, Start};
 use crate::views::permit::{Decided, Permit};
 use crate::views::window::{closing, opening};
@@ -33,6 +35,8 @@ pub struct Shell {
     /// The browser that wants to be unlocked, as far as the user can see it here.
     asking: Option<Asking>,
     permit: Option<Entity<Permit>>,
+    /// What an agent wants. Waits until there is no question about a browser.
+    approval: Option<Entity<AgentApproval>>,
     /// An item to show as soon as the vault is open.
     wanted: Option<String>,
     /// The window that opens into the vault, or closes over it.
@@ -58,6 +62,7 @@ impl Shell {
                     screen: Screen::Broken(problem),
                     asking: None,
                     permit: None,
+                    approval: None,
                     wanted: None,
                     film: None,
                 };
@@ -66,6 +71,10 @@ impl Shell {
         let shared = Shared::of(&services, cx);
         cx.observe_in(&shared.browsers, window, |this, _, window, cx| {
             this.look_who_asks(window, cx);
+        })
+        .detach();
+        cx.observe_in(&shared.agents, window, |this, _, window, cx| {
+            this.look_what_agents_want(window, cx);
         })
         .detach();
         let mut events = services.events();
@@ -87,6 +96,7 @@ impl Shell {
             is_new: true,
             asking: None,
             permit: None,
+            approval: None,
             wanted: None,
             film: None,
         };
@@ -104,6 +114,7 @@ impl Shell {
         if let Some(shared) = &self.shared {
             // Nothing of the vault stays on the screen while the services lock it.
             self.screen = Screen::Empty;
+            self.approval = None;
             shared
                 .watch
                 .update(cx, |it, cx| it.lock(LockReason::User, cx));
@@ -140,6 +151,8 @@ impl Shell {
                 .detach();
                 self.asking = Some(asking);
                 self.permit = Some(permit);
+                // Comes back after this one, without what was typed.
+                self.approval = None;
             }
             (Screen::Vault(_), Some(_)) => {}
             (Screen::Vault(_), None) => {
@@ -152,10 +165,50 @@ impl Shell {
     }
 
     fn end_permit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.permit.take().is_some()
-            && let Screen::Vault(vault) = &self.screen
-        {
+        if self.permit.take().is_some() {
+            self.rest(window, cx);
+        }
+        self.look_what_agents_want(window, cx);
+    }
+
+    /// Puts the focus back into the vault.
+    fn rest(&self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Screen::Vault(vault) = &self.screen {
             vault.update(cx, |it, cx| it.rest(window, cx));
+        }
+        cx.notify();
+    }
+
+    /// Shows the first thing that an agent asks for, one at a time and only in the open vault.
+    fn look_what_agents_want(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let (Some(services), Some(shared)) = (&self.services, &self.shared) else {
+            return;
+        };
+        let prompt = shared.agents.read(cx).state.prompt.clone();
+        let is_free = matches!(self.screen, Screen::Vault(_)) && self.permit.is_none();
+        let shown = self.approval.as_ref().map(|it| it.read(cx).prompt().id);
+        match prompt.filter(|_| is_free) {
+            Some(prompt) if shown == Some(prompt.id) => {}
+            Some(prompt) => {
+                let services = services.clone();
+                let approval = cx.new(|cx| AgentApproval::new(services, prompt, window, cx));
+                cx.subscribe_in(
+                    &approval,
+                    window,
+                    |this, _, _: &agent_approval::Decided, window, cx| {
+                        // The next one comes with the news of this answer.
+                        this.approval = None;
+                        this.rest(window, cx);
+                    },
+                )
+                .detach();
+                self.approval = Some(approval);
+            }
+            None if shown.is_some() => {
+                self.approval = None;
+                self.rest(window, cx);
+            }
+            None => {}
         }
         cx.notify();
     }
@@ -183,6 +236,7 @@ impl Shell {
             Event::Locked(_) | Event::SignedOut => {
                 self.screen = Screen::Empty;
                 self.permit = None;
+                self.approval = None;
                 self.asking = None;
                 let why = (event == Event::SignedOut).then(|| t(Text::AccountSignedOut));
                 self.show(why, window, cx);
@@ -252,7 +306,8 @@ impl Shell {
                         }
                         this.screen = Screen::Vault(vault);
                         this.film = Some(Film::new(motion::OPEN));
-                        return this.look_who_asks(window, cx);
+                        this.look_who_asks(window, cx);
+                        return this.look_what_agents_want(window, cx);
                     }
                     Ok(AccountState::Locked {
                         email,
@@ -320,6 +375,7 @@ impl Render for Shell {
             }))
             .child(screen)
             .children(self.permit.clone())
+            .children(self.approval.clone())
     }
 }
 

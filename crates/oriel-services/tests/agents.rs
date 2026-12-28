@@ -9,8 +9,7 @@ use std::time::Duration;
 
 use oriel_platform::BiometricError;
 use oriel_services::agents::{
-    Access, AgentAct, AgentFilter, AgentId, AgentService, AgentsState, Granted, Lasts, Refused,
-    Want,
+    Access, AgentAct, AgentFilter, AgentService, AgentsState, Lasts, Refused, Want,
 };
 use oriel_services::bridge::{Request, ServiceHandle, ServiceRuntime};
 use oriel_services::requests::{
@@ -20,7 +19,7 @@ use oriel_services::requests::{
 use oriel_services::{Event, LockReason, Preferences, Proof, Secret, Service, ServiceError};
 use support::PASSWORD;
 use support::finger::Finger;
-use support::local::{Desk, login, sign_in};
+use support::local::{Asking, Desk, ask, login, machine, sign_in};
 
 const GITHUB: &str = "api.github.com";
 const RUN: [u8; 16] = [1; 16];
@@ -31,13 +30,6 @@ struct App {
     desk: Arc<Desk>,
     finger: Arc<Finger>,
     _folder: tempfile::TempDir,
-}
-
-fn machine() -> AgentId {
-    AgentId {
-        id: "machine-1".to_owned(),
-        name: "Build server".to_owned(),
-    }
 }
 
 fn password(text: &str) -> Proof {
@@ -95,17 +87,12 @@ impl App {
     }
 
     /// An agent asks. Returns the number of its prompt, and what it gets in the end.
-    fn ask(&self, handle: &str) -> (u64, std::thread::JoinHandle<Result<Vec<Granted>, Refused>>) {
-        let (agents, handle) = (self.agents(), handle.to_owned());
-        let asking = std::thread::spawn(move || {
-            let access = Access::ReadAndChange;
-            let wants = [Want { handle, access }];
-            let runtime = tokio::runtime::Builder::new_current_thread()
-                .enable_all()
-                .build()
-                .unwrap();
-            runtime.block_on(agents.ask(&machine(), Some(RUN), &wants, "To open an issue"))
-        });
+    fn ask(&self, handle: &str) -> (u64, Asking) {
+        let wants = vec![Want {
+            handle: handle.to_owned(),
+            access: Access::ReadAndChange,
+        }];
+        let asking = ask(self.agents(), RUN, wants, "To open an issue");
         for _ in 0..500 {
             if let Some(prompt) = self.state().prompt {
                 return (prompt.id, asking);

@@ -82,7 +82,9 @@ impl Windows {
         cx.spawn(async move |cx| {
             while let Some(event) = events.next().await {
                 cx.update(|cx| match event {
-                    Event::Show(Show::Window) | Event::BrowserAsks => open_main(None, cx),
+                    Event::Show(Show::Window) | Event::BrowserAsks | Event::AgentAsks => {
+                        open_main(None, cx);
+                    }
                     Event::Show(Show::Launcher) => toggle_quick(cx),
                     _ => {}
                 });
@@ -116,6 +118,11 @@ impl Windows {
         self.save();
     }
 
+    pub fn set_agents_outlast_lock(&mut self, they_do: bool) {
+        self.preferences.agents_outlast_lock = they_do;
+        self.save();
+    }
+
     fn save(&self) {
         let saved = self.services.call(SetPreferences(self.preferences.clone()));
         let services = self.services.clone();
@@ -125,22 +132,23 @@ impl Windows {
     }
 }
 
-/// After the last window was closed. Without the hotkey and browsers, nothing would bring it back.
+/// After the last window was closed. Without the hotkey, browsers and agents, nothing would bring it
+/// back.
 fn rest(cx: &mut App) {
     let Some(windows) = windows(cx) else {
         return cx.quit();
     };
     let it = windows.read(cx);
-    let has_browsers = {
-        let browsers = cx.try_global::<Shared>().map(|it| it.browsers.clone());
-        browsers.is_some_and(|it| !it.read(cx).state.browsers.is_empty())
-    };
+    let has_peers = cx.try_global::<Shared>().is_some_and(|it| {
+        !it.browsers.read(cx).state.browsers.is_empty()
+            || !it.agents.read(cx).state.machines.is_empty()
+    });
     let keys = match it.hotkey() {
         HotkeyState::On(keys) => Some(shown_keys(&keys)),
         HotkeyState::BySystem(keys) if !keys.is_empty() => Some(keys.into()),
         _ => None,
     };
-    if !it.preferences.keeps_running || (keys.is_none() && !has_browsers) {
+    if !it.preferences.keeps_running || (keys.is_none() && !has_peers) {
         return cx.quit();
     }
     if it.preferences.knows_it_runs {

@@ -2,6 +2,8 @@ use oriel_ui::IconButton;
 
 use crate::texts::{Message, m};
 
+pub mod agent_approval;
+pub mod agents;
 mod detail;
 pub mod door;
 mod form;

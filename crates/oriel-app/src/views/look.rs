@@ -41,6 +41,18 @@ pub fn tile_of(item: &ItemSummary, size: Px, cx: &App) -> Div {
     tile(look, size, cx)
 }
 
+/// The same for a login of which only the name and the websites are known.
+pub fn tile_for(name: &str, hosts: &[String], size: Px, cx: &App) -> Div {
+    let letter = name.chars().find(|it| it.is_alphanumeric());
+    let letter = letter.map(|it| SharedString::from(it.to_uppercase().to_string()));
+    let look = match (Logo::of(hosts.iter().map(String::as_str)), letter) {
+        (Some(logo), letter) => Look::Logo(logo, letter.unwrap_or_default()),
+        (None, Some(letter)) => Look::Letter(letter),
+        (None, None) => Look::Icon("item.login"),
+    };
+    tile(look, size, cx)
+}
+
 /// What there is to know about an item without opening it.
 pub fn signs(item: &ItemSummary, cx: &App) -> Vec<AnyElement> {
     let color = palette(cx).text_muted;

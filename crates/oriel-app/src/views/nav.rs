@@ -23,7 +23,8 @@ pub enum Place {
     Folder(String),
     Tag(String),
     Trash,
-    /// Not a place of items.
+    /// Not a place of items, like the next one.
+    Agents,
     Settings,
 }
 
@@ -77,7 +78,7 @@ impl Place {
             Self::Kind(kind) => item.kind == *kind,
             Self::Folder(id) => item.folder_id.as_ref() == Some(id),
             Self::Tag(tag) => item.tags.contains(tag),
-            Self::Trash | Self::Settings => false,
+            Self::Trash | Self::Agents | Self::Settings => false,
         }
     }
 
@@ -93,6 +94,7 @@ impl Place {
                 .map_or_else(SharedString::default, |it| it.name.clone().into()),
             Self::Tag(tag) => tag.clone().into(),
             Self::Trash => t(Text::NavTrash),
+            Self::Agents => t(Text::AgentsTitle),
             Self::Settings => t(Text::AppSettings),
         }
     }
@@ -137,6 +139,7 @@ pub struct Nav {
     index: std::sync::Arc<Index>,
     place: Place,
     is_narrow: bool,
+    has_agents: bool,
     has_settings: bool,
     scroll: ScrollHandle,
     on_go: OnGo,
@@ -157,11 +160,18 @@ impl Nav {
             index,
             place,
             is_narrow,
+            has_agents: false,
             has_settings,
             scroll,
             on_go: std::rc::Rc::new(on_go),
             on_lock: Box::new(on_lock),
         }
+    }
+
+    /// Whether there is a place for agents.
+    pub const fn agents(mut self, has_agents: bool) -> Self {
+        self.has_agents = has_agents;
+        self
     }
 
     fn entry(
@@ -323,6 +333,10 @@ impl Nav {
             places.push(self.place(("tag", at), TAG, tag.clone().into(), place, cx));
         }
         let trash = self.place("trash", "vault.trash", t(Text::NavTrash), Place::Trash, cx);
+        let agents = self.has_agents.then(|| {
+            let label = t(Text::AgentsTitle);
+            self.place("agents", "state.agentActive", label, Place::Agents, cx)
+        });
         let settings = self.has_settings.then(|| {
             let label = t(Text::AppSettings);
             self.place("settings", "action.settings", label, Place::Settings, cx)
@@ -393,6 +407,7 @@ impl Nav {
                     .flex_none()
                     .gap(u(Px(2.0)))
                     .child(trash)
+                    .children(agents)
                     .children(settings)
                     .child(lock.on_click(self.on_lock)),
             )

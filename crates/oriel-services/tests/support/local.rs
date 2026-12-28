@@ -8,7 +8,9 @@ use base64::engine::general_purpose::STANDARD;
 use oriel_crypto::{DeviceUnlockRecord, KdfParams, MasterPassword, UserKey};
 use oriel_domain::models::{ItemData, ItemKind, LoginUri};
 use oriel_services::Draft;
-use oriel_services::agents::{AgentDesk, AgentLink, AgentService, Serving};
+use oriel_services::agents::{
+    AgentDesk, AgentId, AgentLink, AgentService, Granted, Refused, Serving, Want,
+};
 
 use super::PASSWORD;
 
@@ -45,6 +47,26 @@ pub fn login(name: &str, host: &str, needs_password: bool) -> Draft {
         }];
     }
     draft
+}
+
+pub fn machine() -> AgentId {
+    AgentId {
+        id: "machine-1".to_owned(),
+        name: "Build server".to_owned(),
+    }
+}
+
+pub type Asking = std::thread::JoinHandle<Result<Vec<Granted>, Refused>>;
+
+/// An agent asks, and waits for the user on a thread of its own.
+pub fn ask(agents: AgentService, run: [u8; 16], wants: Vec<Want>, reason: &'static str) -> Asking {
+    std::thread::spawn(move || {
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        runtime.block_on(agents.ask(&machine(), Some(run), &wants, reason))
+    })
 }
 
 /// Stands for whoever makes the requests of the agents.
