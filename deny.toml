@@ -11,11 +11,14 @@ targets = [
 
 [advisories]
 version = 2
-# The same two as in oriel-core. Both come only through opaque-ke, which cannot use the fixed
+# The first two are the same as in oriel-core. Both come only through opaque-ke, which cannot use the fixed
 # versions yet. Remove them when oriel-core does.
 ignore = [
     { id = "RUSTSEC-2026-0387", reason = "our login only uses the hashing of elliptic-curve, so no crypto-bigint code is linked in" },
     { id = "RUSTSEC-2026-0620", reason = "that backend is compiled only by a nightly toolchain, and rust-toolchain.toml pins stable" },
+    # Not in oriel-core. Remove it when gpui_platform_linux no longer brings zbus 5. Our own zbus has
+    # to stay at 6.9.0 or newer, because this also hides older versions of it.
+    { id = "RUSTSEC-2026-0724", reason = "zbus 5 has no fixed version, and only GPUI uses it, on Linux, where another program could cut it off from the desktop" },
 ]
 
 [licenses]
