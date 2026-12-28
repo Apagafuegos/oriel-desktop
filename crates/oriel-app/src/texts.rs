@@ -3,6 +3,8 @@
 use std::collections::HashMap;
 use std::sync::OnceLock;
 
+use jiff::Timestamp;
+use jiff::tz::TimeZone;
 use oriel_services::ServiceError;
 use oriel_ui::gpui::SharedString;
 pub use oriel_ui::i18n::Message;
@@ -35,6 +37,44 @@ texts! {
     AccountTooMany = "account.tooMany",
     AccountWeak = "account.weak",
     AccountWorking = "account.working",
+    AgentsAccess = "agents.access",
+    AgentsAdd = "agents.add",
+    AgentsAll = "agents.all",
+    AgentsAllow = "agents.allow",
+    AgentsAlways = "agents.always",
+    AgentsApprovals = "agents.approvals",
+    AgentsChange = "agents.change",
+    AgentsDidApprove = "agents.didApprove",
+    AgentsDidCutOff = "agents.didCutOff",
+    AgentsDidDeny = "agents.didDeny",
+    AgentsDidEnd = "agents.didEnd",
+    AgentsDidStop = "agents.didStop",
+    AgentsEnd = "agents.end",
+    AgentsFailed = "agents.failed",
+    AgentsFingerprint = "agents.fingerprint",
+    AgentsLasts = "agents.lasts",
+    AgentsLogin = "agents.login",
+    AgentsMachine = "agents.machine",
+    AgentsMachines = "agents.machines",
+    AgentsMore = "agents.more",
+    AgentsNothing = "agents.nothing",
+    AgentsOnce = "agents.once",
+    AgentsOutlast = "agents.outlast",
+    AgentsRead = "agents.read",
+    AgentsRecord = "agents.record",
+    AgentsRefuse = "agents.refuse",
+    AgentsRefused = "agents.refused",
+    AgentsRemoved = "agents.removed",
+    AgentsResume = "agents.resume",
+    AgentsSays = "agents.says",
+    AgentsShared = "agents.shared",
+    AgentsStop = "agents.stop",
+    AgentsStopped = "agents.stopped",
+    AgentsTitle = "agents.title",
+    AgentsToday = "agents.today",
+    AgentsWaiting = "agents.waiting",
+    AgentsWants = "agents.wants",
+    AgentsWantsMany = "agents.wantsMany",
     AppFailed = "app.failed",
     AppFolder = "app.folder",
     AppKeepRunning = "app.keepRunning",
@@ -267,6 +307,15 @@ pub fn named(text: Text, name: &str) -> SharedString {
     t(text).replace("{name}", name).into()
 }
 
+/// The machine and the login in one text.
+pub fn wants(machine: &str, login: &str) -> SharedString {
+    let text = t(Text::AgentsWants);
+    // One after the other could replace a part of the first name.
+    let (before, after) = text.split_once("{login}").unwrap_or((&text, ""));
+    let put = |it: &str| it.replace("{machine}", machine);
+    format!("{}{login}{}", put(before), put(after)).into()
+}
+
 /// A day as people write it, from seconds since 1970.
 pub fn date(seconds: i64) -> String {
     date_in(texts().0, seconds)
@@ -298,6 +347,22 @@ fn date_in(locale: Locale, seconds: i64) -> String {
         Locale::Ja | Locale::Zh => format!("{year}/{month:02}/{day:02}"),
         Locale::Ko => format!("{year}. {month}. {day}."),
     }
+}
+
+/// When something was, from milliseconds since 1970: only the time if that was today.
+pub fn moment(unix_ms: i64) -> SharedString {
+    let zone = TimeZone::system();
+    let Ok(then) = Timestamp::from_millisecond(unix_ms) else {
+        return SharedString::default();
+    };
+    let then = then.to_zoned_datetime(zone.clone());
+    let time = format!("{:02}:{:02}", then.hour(), then.minute());
+    if then.date() == Timestamp::now().to_zoned_datetime(zone).date() {
+        return time.into();
+    }
+    // The day here, not the one in Greenwich.
+    let seconds = then.timestamp().as_second() + i64::from(then.offset().seconds());
+    format!("{} {time}", date(seconds)).into()
 }
 
 /// A text with one number in it.

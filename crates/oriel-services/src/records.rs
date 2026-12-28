@@ -32,6 +32,38 @@ impl<'a> Record<'a> {
         }
     }
 
+    /// Which logins agents may ask for.
+    pub const fn agent_logins(user_id: &'a str) -> Self {
+        Self {
+            user_id,
+            id: "account",
+            path: "desktop-agent-logins",
+        }
+    }
+    /// What the user has approved for always.
+    pub const fn agent_approvals(user_id: &'a str) -> Self {
+        Self {
+            user_id,
+            id: "account",
+            path: "desktop-agent-approvals",
+        }
+    }
+    /// The key of the record of what agents did.
+    pub const fn agent_record_key(user_id: &'a str) -> Self {
+        Self {
+            user_id,
+            id: "account",
+            path: "desktop-agent-record-key",
+        }
+    }
+    pub const fn agent_record(user_id: &'a str) -> Self {
+        Self {
+            user_id,
+            id: "account",
+            path: "desktop-agent-record",
+        }
+    }
+
     const fn context(self) -> EnvelopeContext<'a> {
         EnvelopeContext {
             tenant_id: self.user_id,

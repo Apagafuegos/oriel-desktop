@@ -1,9 +1,10 @@
 //! What all windows share, and what goes on when there is none: locking, clearing the clipboard,
-//! and the browsers.
+//! the browsers and the agents.
 
 use std::time::{Duration, Instant, SystemTime};
 
-use oriel_services::requests::{GetBrowsers, Lock, Sync};
+use oriel_services::agents::AgentsState;
+use oriel_services::requests::{GetAgents, GetBrowsers, Lock, Sync};
 use oriel_services::{BridgeState, Event, LockReason};
 use oriel_ui::gpui::{App, AppContext, Context, Entity, Global};
 
@@ -21,6 +22,7 @@ pub struct Shared {
     pub copying: Entity<Copying>,
     pub watch: Entity<Watch>,
     pub browsers: Entity<Browsers>,
+    pub agents: Entity<Agents>,
 }
 impl Global for Shared {}
 
@@ -34,6 +36,7 @@ impl Shared {
             copying: cx.new(|cx| Copying::new(services.clone(), cx)),
             watch: cx.new(|cx| Watch::new(services.clone(), cx)),
             browsers: cx.new(|cx| Browsers::new(services.clone(), cx)),
+            agents: cx.new(|cx| Agents::new(services.clone(), cx)),
         };
         cx.set_global(it.clone());
         it.listen(services, cx);
@@ -65,7 +68,13 @@ impl Shared {
             Event::BrowsersChanged | Event::BrowserAsks => {
                 self.browsers.update(cx, |it, cx| it.load(cx));
             }
-            Event::VaultChanged | Event::Online(_) | Event::Show(_) | Event::PreferencesChanged => {
+            Event::VaultChanged
+            | Event::Online(_)
+            | Event::Show(_)
+            | Event::PreferencesChanged
+            | Event::AgentsRecorded => {}
+            Event::AgentsChanged | Event::AgentAsks => {
+                self.agents.update(cx, |it, cx| it.load(cx));
             }
         }
     }
@@ -113,12 +122,15 @@ impl Watch {
     /// `passed` is the time since the last check, which is much longer than usual if the computer
     /// has slept.
     pub fn check(&mut self, passed: Duration, is_sync_due: bool, cx: &mut Context<Self>) {
+        if passed > TICK * 6 {
+            // Also when the vault is locked already, because some logins of agents may outlast that,
+            // but not sleep.
+            return self.lock(LockReason::System, cx);
+        }
         if !self.is_open {
             return;
         }
-        if passed > TICK * 6 {
-            self.lock(LockReason::System, cx);
-        } else if self.active_at.elapsed() >= LOCK_AFTER {
+        if self.active_at.elapsed() >= LOCK_AFTER {
             self.lock(LockReason::Idle, cx);
         } else if is_sync_due {
             self.sync(cx);
@@ -175,5 +187,36 @@ impl Browsers {
     /// Whether one can fill in a login right now.
     pub fn is_connected(&self) -> bool {
         self.state.browsers.iter().any(|it| it.is_connected)
+    }
+}
+
+/// The agents as the services know them.
+pub struct Agents {
+    services: Services,
+    pub state: AgentsState,
+}
+
+impl Agents {
+    fn new(services: Services, cx: &mut Context<Self>) -> Self {
+        let mut this = Self {
+            services,
+            state: AgentsState::default(),
+        };
+        this.load(cx);
+        this
+    }
+
+    fn load(&mut self, cx: &mut Context<Self>) {
+        let state = self.services.call(GetAgents);
+        cx.spawn(async move |this, cx| {
+            let Ok(state) = state.await else { return };
+            let _ = this.update(cx, |this, cx| {
+                if this.state != state {
+                    this.state = state;
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
     }
 }

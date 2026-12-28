@@ -30,6 +30,11 @@ pub trait Request<S>: Send + 'static {
 pub struct Events<E>(broadcast::Sender<E>);
 
 impl<E: Clone> Events<E> {
+    #[cfg(test)]
+    pub fn for_tests() -> Self {
+        Self(broadcast::Sender::new(EVENT_BUFFER))
+    }
+
     /// Tells everybody who listens. It is fine if nobody does.
     pub fn emit(&self, event: E) {
         let _ = self.0.send(event);

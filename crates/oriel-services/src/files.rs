@@ -68,15 +68,51 @@ impl Files {
 
     /// Replaces the file in one step, so that a crash leaves the old or the new one.
     pub fn write(&self, name: &str, value: &impl Serialize) -> Result<(), ServiceError> {
+        let content = serde_json::to_vec(value).map_err(|_| ServiceError::Storage)?;
+        self.replace(name, &content)
+    }
+
+    fn replace(&self, name: &str, content: &[u8]) -> Result<(), ServiceError> {
         let write = || -> std::io::Result<()> {
             // Other users cannot read temporary files either.
             let mut file = tempfile::NamedTempFile::new_in(&self.folder)?;
-            file.write_all(&serde_json::to_vec(value)?)?;
+            file.write_all(content)?;
             file.as_file().sync_all()?;
             file.persist(self.folder.join(name))?;
             Ok(())
         };
         write().map_err(|_| ServiceError::Storage)
+    }
+
+    /// The lines of a file that grows with [`append`](Self::append). Empty if there is none.
+    pub fn lines(&self, name: &str) -> Vec<String> {
+        let content = fs::read(self.folder.join(name)).unwrap_or_default();
+        let text = String::from_utf8_lossy(&content);
+        let lines = text.lines().filter(|it| !it.is_empty());
+        lines.map(str::to_owned).collect()
+    }
+
+    /// Adds lines at the end of a file, or creates it. After a crash, the last one can be
+    /// incomplete.
+    pub fn append(&self, name: &str, lines: &[String]) -> Result<(), ServiceError> {
+        let mut options = fs::OpenOptions::new();
+        options.create(true).append(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            options.mode(0o600);
+        }
+        let write = || -> std::io::Result<()> {
+            options
+                .open(self.folder.join(name))?
+                .write_all(joined(lines).as_bytes())
+        };
+        write().map_err(|_| ServiceError::Storage)
+    }
+
+    /// Replaces all lines of such a file.
+    pub fn write_lines(&self, name: &str, lines: &[String]) -> Result<(), ServiceError> {
+        self.replace(name, joined(lines).as_bytes())
     }
 
     pub fn remove(&self, name: &str) -> Result<(), ServiceError> {
@@ -91,4 +127,9 @@ impl Files {
             _ => Ok(()),
         }
     }
+}
+
+/// Every line begins with its own break, so that an incomplete one ends there.
+fn joined(lines: &[String]) -> String {
+    lines.iter().flat_map(|it| ["\n", it]).collect()
 }

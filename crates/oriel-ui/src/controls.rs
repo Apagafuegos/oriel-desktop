@@ -117,8 +117,11 @@ impl RenderOnce for Button {
     fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
         let it = palette(cx);
         let kind = self.kind;
+        let name = self.id.clone();
         div()
             .id(self.id)
+            // For tests, which can only click where they know something is.
+            .debug_selector(move || name.to_string())
             .role(Role::Button)
             .aria_label(self.label.clone())
             .flex()

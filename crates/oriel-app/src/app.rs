@@ -27,7 +27,9 @@ impl App {
         };
         let services = ServiceRuntime::start(|events| {
             let service = Service::new(&folder, oriel_platform::biometrics(), events)?;
-            Ok(service.with_browsers(&folder, &oriel_services::endpoint()))
+            Ok(service
+                .with_agents(oriel_services::agents::holder_desk)
+                .with_browsers(&folder, &oriel_services::endpoint()))
         });
         if matches!(services, Err(ServiceError::AlreadyRunning)) && show_running(first) {
             return None;

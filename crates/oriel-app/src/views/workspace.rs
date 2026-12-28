@@ -18,6 +18,7 @@ use oriel_ui::{
     Typeset, check, icon, mark, notice, palette, radius, space, text_input, typography, u,
 };
 
+use super::agents::AgentsPage;
 use super::detail::{Detail, DetailEvent};
 use super::form::{FormEvent, ItemForm};
 use super::look::{copy_label, main_field, short_labels, signs, tile_of};
@@ -27,6 +28,7 @@ use super::picked::{Picked, PickedEvent};
 use super::settings::{Changed, Settings};
 use crate::Services;
 use crate::copying::{Copying, LookAt, Told, keys};
+use crate::shared::{Agents, Shared};
 use crate::texts::{Message, Text, count, error_text, field_label, m, named, t};
 use oriel_ui::keymap::{
     CopyCode, CopyPassword, CopyUsername, EditItem, FocusSearch, GoBack, LockVault, NewItem,
@@ -54,6 +56,13 @@ enum Adding {
     Kind,
     /// Also for changing an item.
     Form(Entity<ItemForm>),
+}
+
+/// What takes the place of the items.
+#[derive(Clone)]
+enum Page {
+    Agents(Entity<AgentsPage>),
+    Settings(Entity<Settings>),
 }
 
 pub struct Workspace {
@@ -87,7 +96,8 @@ pub struct Workspace {
     lists: usize,
     /// `None` until the services have answered.
     setup: Option<BiometricSetup>,
-    settings: Option<Entity<Settings>>,
+    page: Option<Page>,
+    agents: Entity<Agents>,
     organizer: Option<Entity<Organizer>>,
     /// Items that the user wants to change together. They stay while the user searches for more.
     picked: HashSet<String>,
@@ -143,6 +153,8 @@ impl Workspace {
         // shortcut would work.
         cx.on_focus_lost(window, |this, window, cx| this.rest(window, cx))
             .detach();
+        let agents = Shared::of(&services, cx).agents;
+        cx.observe(&agents, |_, _, cx| cx.notify()).detach();
         let index = Arc::new(Index::default());
         let mut this = Self {
             services,
@@ -169,7 +181,8 @@ impl Workspace {
             messages: 0,
             lists: 0,
             setup: None,
-            settings: None,
+            page: None,
+            agents,
             organizer: None,
             picked: HashSet::new(),
             is_picking: false,
@@ -202,7 +215,8 @@ impl Workspace {
     /// Shows one item, or does so once the list has it.
     pub fn look_at(&mut self, id: String, window: &mut Window, cx: &mut Context<Self>) {
         self.leave(window, cx, move |this, window, cx| {
-            (this.settings, this.organizer) = (None, None);
+            this.page = None;
+            this.organizer = None;
             this.unpick(cx);
             this.wanted = Some(id.clone());
             this.show_wanted(window, cx);
@@ -217,7 +231,7 @@ impl Workspace {
             let Ok(setup) = setup.await else { return };
             let _ = this.update(cx, |this, cx| {
                 this.setup = Some(setup);
-                if let Some(settings) = &this.settings {
+                if let Some(Page::Settings(settings)) = &this.page {
                     settings.update(cx, |it, cx| it.set_setup(setup, cx));
                 }
                 cx.notify();
@@ -231,7 +245,7 @@ impl Workspace {
         let Some(setup) = &mut self.setup else { return };
         if setup.is_weak {
             self.go(Place::Settings, window, cx);
-            if let Some(settings) = &self.settings {
+            if let Some(Page::Settings(settings)) = &self.page {
                 settings.update(cx, |it, cx| it.start(window, cx));
             }
             return;
@@ -562,7 +576,7 @@ impl Workspace {
 
     /// Whether something other than items is on the screen.
     const fn has_page(&self) -> bool {
-        self.settings.is_some() || self.organizer.is_some()
+        self.page.is_some() || self.organizer.is_some()
     }
 
     fn unpick(&mut self, cx: &mut Context<Self>) {
@@ -762,8 +776,15 @@ impl Workspace {
     }
 
     pub fn go(&mut self, place: Place, window: &mut Window, cx: &mut Context<Self>) {
-        (self.settings, self.organizer) = (None, None);
+        self.page = None;
+        self.organizer = None;
         self.unpick(cx);
+        if place == Place::Agents {
+            let services = self.services.clone();
+            let page = cx.new(|cx| AgentsPage::new(services, window, cx));
+            self.page = Some(Page::Agents(page));
+            window.focus(&self.focus, cx);
+        }
         if place == Place::Organize {
             let (services, index) = (self.services.clone(), self.index.clone());
             let organizer = cx.new(|cx| Organizer::new(services, index, window, cx));
@@ -782,7 +803,7 @@ impl Workspace {
             let settings = cx.new(|cx| Settings::new(services, setup, window, cx));
             cx.subscribe(&settings, |this, _, _: &Changed, cx| this.load_setup(cx))
                 .detach();
-            self.settings = Some(settings);
+            self.page = Some(Page::Settings(settings));
             // Otherwise the hidden search would keep the focus, and no shortcut would work.
             window.focus(&self.focus, cx);
             // Something may have changed since, such as the fingers that the computer knows.
@@ -864,7 +885,17 @@ impl Workspace {
     }
     #[cfg(test)]
     pub fn settings(&self) -> Option<Entity<Settings>> {
-        self.settings.clone()
+        match &self.page {
+            Some(Page::Settings(settings)) => Some(settings.clone()),
+            _ => None,
+        }
+    }
+    #[cfg(test)]
+    pub fn agents(&self) -> Option<Entity<AgentsPage>> {
+        match &self.page {
+            Some(Page::Agents(page)) => Some(page.clone()),
+            _ => None,
+        }
     }
 
     #[cfg(test)]
@@ -1219,6 +1250,7 @@ impl Render for Workspace {
             },
             |_, window, cx| window.dispatch_action(Box::new(LockVault), cx),
         )
+        .agents(self.agents.read(cx).state.is_available)
         .render(cx);
         let states = self.states(cx);
         let is_detail_shown = has_two_panes || self.is_item_open;
@@ -1389,9 +1421,13 @@ impl Render for Workspace {
                 cx.listener(|this, _: &CopyCode, window, cx| this.copy(&["totp"], window, cx)),
             )
             .child(nav)
-            .map(|this| match (&self.settings, &self.organizer) {
-                (Some(settings), _) => {
-                    this.child(div().flex_1().min_w_0().h_full().child(settings.clone()))
+            .map(|this| match (&self.page, &self.organizer) {
+                (Some(page), _) => {
+                    let page = match page.clone() {
+                        Page::Agents(page) => page.into_any_element(),
+                        Page::Settings(settings) => settings.into_any_element(),
+                    };
+                    this.child(div().flex_1().min_w_0().h_full().child(page))
                 }
                 (_, Some(organizer)) => {
                     this.child(div().flex_1().min_w_0().h_full().child(organizer.clone()))

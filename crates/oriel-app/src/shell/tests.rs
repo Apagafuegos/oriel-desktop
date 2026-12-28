@@ -1,10 +1,13 @@
-//! The app with the keyboard only, against a real server. Without `ORIEL_SERVER_BIN`, this does
-//! nothing.
+//! The app with the keyboard only, against a real server. Without `ORIEL_SERVER_BIN`, that does
+//! nothing. What agents want needs no server.
 
 #![allow(clippy::unwrap_used)]
 
 #[path = "../../../oriel-services/tests/support/mod.rs"]
 mod support;
+
+mod agent_approval;
+mod agents;
 
 use std::sync::Arc;
 use std::time::Duration;
