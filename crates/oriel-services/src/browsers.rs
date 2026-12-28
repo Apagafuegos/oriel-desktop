@@ -3,26 +3,18 @@
 use std::path::Path;
 use std::sync::Arc;
 
-use oriel_bridge::{Bridge, BridgeError, Desk, SecurityEvent, Show};
+use oriel_bridge::{AgentDesk, Bridge, BridgeError, Desk, SecurityEvent, Show};
 
+use crate::ServiceError;
+use crate::agents::AgentService;
 use crate::bridge::Events;
 use crate::service::{Event, LockReason};
 use crate::vault::Vault;
-use crate::{Secret, ServiceError};
-
-/// That it is really the user who lets a browser in while the vault is open.
-pub enum Proof {
-    /// The user has opened the vault for this browser just now.
-    Unlocked,
-    Password(Secret),
-    Fingerprint {
-        pin: Option<Secret>,
-    },
-}
 
 /// The vault as the bridge sees it.
 struct OpenVault {
     vault: Arc<Vault>,
+    agents: AgentService,
     events: Events<Event>,
 }
 
@@ -31,12 +23,13 @@ impl Desk for OpenVault {
         self.vault.seal_session(response_key).ok()
     }
     fn lock(&self) {
-        if self.vault.lock() {
+        if self.agents.lock(LockReason::Browser, false) {
             self.events.emit(Event::Locked(LockReason::Browser));
         }
     }
     fn changed(&self) {
         self.events.emit(Event::BrowsersChanged);
+        self.agents.changed();
     }
     fn asked(&self) {
         self.events.emit(Event::BrowserAsks);
@@ -44,13 +37,26 @@ impl Desk for OpenVault {
     fn show(&self, what: Show) {
         self.events.emit(Event::Show(what));
     }
-    // Without a desk for agents, none can be paired.
-    fn alarm(&self, _: SecurityEvent) {}
+    fn alarm(&self, event: SecurityEvent) {
+        self.agents.alarm(event);
+    }
 }
 
-pub fn start(folder: &Path, endpoint: &Path, vault: Arc<Vault>, events: Events<Event>) -> Bridge {
-    let desk = OpenVault { vault, events };
-    Bridge::start(folder, endpoint.to_owned(), Arc::new(desk), None)
+/// Without `desk`, no machine with agents can connect.
+pub fn start(
+    folder: &Path,
+    endpoint: &Path,
+    vault: Arc<Vault>,
+    agents: AgentService,
+    desk: Option<Arc<dyn AgentDesk>>,
+    events: Events<Event>,
+) -> Bridge {
+    let open = OpenVault {
+        vault,
+        agents,
+        events,
+    };
+    Bridge::start(folder, endpoint.to_owned(), Arc::new(open), desk)
 }
 
 impl From<BridgeError> for ServiceError {

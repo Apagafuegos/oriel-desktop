@@ -65,8 +65,13 @@ impl Shared {
             Event::BrowsersChanged | Event::BrowserAsks => {
                 self.browsers.update(cx, |it, cx| it.load(cx));
             }
-            Event::VaultChanged | Event::Online(_) | Event::Show(_) | Event::PreferencesChanged => {
-            }
+            Event::VaultChanged
+            | Event::Online(_)
+            | Event::Show(_)
+            | Event::PreferencesChanged
+            | Event::AgentsChanged
+            | Event::AgentAsks
+            | Event::AgentsRecorded => {}
         }
     }
 }

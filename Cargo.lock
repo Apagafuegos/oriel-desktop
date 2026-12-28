@@ -5325,6 +5325,7 @@ name = "oriel-services"
 version = "0.2.1"
 dependencies = [
  "base64 0.22.1",
+ "jiff 1.1.1",
  "nucleo",
  "oriel-bridge",
  "oriel-client",

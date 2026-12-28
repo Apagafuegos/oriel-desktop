@@ -200,7 +200,10 @@ impl Shell {
             Event::BrowsersChanged
             | Event::BrowserAsks
             | Event::Show(_)
-            | Event::PreferencesChanged => {}
+            | Event::PreferencesChanged
+            | Event::AgentsChanged
+            | Event::AgentAsks
+            | Event::AgentsRecorded => {}
         }
         cx.notify();
     }

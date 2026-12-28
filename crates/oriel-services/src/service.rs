@@ -1,23 +1,32 @@
 //! What the interface can ask for, and what it is told without asking.
 
+mod agents;
+
 use std::path::Path;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::Duration;
 
-use oriel_bridge::{Bridge, Show};
+use oriel_bridge::{AgentDesk, Bridge, Show};
 use oriel_client::{ApiRequest, Sync};
 use oriel_platform::{Availability, BiometricVault};
 use tokio::sync::Mutex;
 
 use crate::account::{Account, Accounts};
+use crate::agents::AgentService;
 use crate::biometrics::Shortcut;
 use crate::bridge::Events;
 use crate::browsers;
 use crate::files::Files;
 use crate::net::{Net, NetError};
+use crate::preferences::{self, Preferences};
+use crate::proof::Prover;
 use crate::tokens::TokenStore;
 use crate::vault::Vault;
 use crate::{ServiceError, now_ms};
+
+/// How often to look whether an approval that outlasts the vault is over.
+const WIPE_EVERY: Duration = Duration::from_secs(30);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum LockReason {
@@ -62,6 +71,12 @@ pub enum Event {
     Show(Show),
     /// Another state of the hotkey, or other preferences.
     PreferencesChanged,
+    /// A machine with agents came or went, or what it may do is another now.
+    AgentsChanged,
+    /// An agent wants to use a login, and only the user can say whether it may.
+    AgentAsks,
+    /// Something new is in the record of what agents did.
+    AgentsRecorded,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -110,6 +125,9 @@ pub struct Service {
     events: Events<Event>,
     /// `None` where no browser should connect, as in most tests.
     browsers: Option<Bridge>,
+    agents: AgentService,
+    /// Makes the requests of the agents. `None` if this app does nothing for them.
+    desk: Option<Arc<dyn AgentDesk>>,
 }
 
 impl Service {
@@ -122,7 +140,10 @@ impl Service {
         let files = Files::open(folder)?;
         let vault = Arc::new(Vault::default());
         let tokens = Arc::new(TokenStore::new(files.clone(), vault.clone()));
+        let agents = AgentService::new(files.clone(), vault.clone(), events.clone());
         Ok(Self {
+            agents,
+            desk: None,
             accounts: Mutex::new(Accounts::new(
                 files.clone(),
                 vault.clone(),
@@ -141,11 +162,27 @@ impl Service {
         })
     }
 
+    /// Lets machines with agents be paired. `desk` gets every connection, and decides nothing
+    /// without the [`AgentService`]. Comes before [`with_browsers`](Self::with_browsers).
+    #[must_use]
+    pub fn with_agents(mut self, desk: impl FnOnce(AgentService) -> Arc<dyn AgentDesk>) -> Self {
+        self.desk = Some(desk(self.agents.clone()));
+        self
+    }
+
     /// Lets paired browsers connect. `folder` is that of the app, and `endpoint` where they do.
     #[must_use]
     pub fn with_browsers(mut self, folder: &Path, endpoint: &Path) -> Self {
         let (vault, events) = (self.vault.clone(), self.events.clone());
-        let bridge = browsers::start(folder, endpoint, vault.clone(), events.clone());
+        let (agents, desk) = (self.agents.clone(), self.desk.clone());
+        let bridge = browsers::start(
+            folder,
+            endpoint,
+            vault,
+            agents.clone(),
+            desk,
+            events.clone(),
+        );
         // Whatever has locked the vault, the browsers hear of it.
         let (theirs, mut heard) = (bridge.clone(), events.stream());
         tokio::spawn(async move {
@@ -158,7 +195,7 @@ impl Service {
             }
         });
         #[cfg(unix)]
-        tokio::spawn(end_with_the_session(vault, bridge.clone()));
+        tokio::spawn(end_with_the_session(agents, bridge.clone()));
         self.browsers = Some(bridge);
         self
     }
@@ -180,8 +217,33 @@ impl Service {
     }
 
     fn lock(&self, reason: LockReason) {
-        if self.vault.lock() {
+        let preferences: Preferences = self.files.read(preferences::FILE).unwrap_or_default();
+        if self.agents.lock(reason, preferences.agents_outlast_lock) {
             self.events.emit(Event::Locked(reason));
+            let agents = self.agents.clone();
+            tokio::spawn(async move {
+                while agents.wipe_what_is_over() {
+                    tokio::time::sleep(WIPE_EVERY).await;
+                }
+            });
+        }
+    }
+
+    /// The vault was opened just now.
+    fn unlocked(&self) {
+        let machines = self.browsers.as_ref().map(|it| it.state().machines);
+        // The vault is open, whatever is wrong with the files of the agents.
+        let _ = self.agents.unlocked(machines.as_deref());
+        self.events.emit(Event::Unlocked);
+    }
+
+    fn prover(&self) -> Prover<'_> {
+        Prover {
+            accounts: &self.accounts,
+            asking: &self.asking,
+            biometrics: &*self.biometrics,
+            files: &self.files,
+            vault: &self.vault,
         }
     }
 
@@ -232,7 +294,9 @@ impl Service {
         match result {
             Err(ServiceError::Offline) => self.set_online(false),
             Err(ServiceError::SignedOut) => {
+                let forgotten = self.agents.forget();
                 self.accounts.lock().await.forget().await?;
+                forgotten?;
                 self.events.emit(Event::SignedOut);
             }
             _ => {}
@@ -249,13 +313,13 @@ impl Service {
 
 /// The computer is about to shut down, or the user signs out of it.
 #[cfg(unix)]
-async fn end_with_the_session(vault: Arc<Vault>, browsers: Bridge) {
+async fn end_with_the_session(agents: AgentService, browsers: Bridge) {
     use tokio::signal::unix::{SignalKind, signal};
     let Ok(mut end) = signal(SignalKind::terminate()) else {
         return;
     };
     end.recv().await;
-    vault.lock();
+    agents.lock(LockReason::Quit, false);
     browsers.locked(LockReason::Quit.name());
     browsers.stop().await;
     std::process::exit(0);
@@ -265,6 +329,7 @@ async fn end_with_the_session(vault: Arc<Vault>, browsers: Bridge) {
 /// [`Reveal`](requests::Reveal), [`GetCode`](requests::GetCode) and
 /// [`GetDraft`](requests::GetDraft).
 pub mod requests {
+    pub use super::agents::*;
     use std::path::PathBuf;
 
     use oriel_bridge::manifests::{self, Installed};
@@ -273,17 +338,17 @@ pub mod requests {
     use uuid::Uuid;
 
     use super::{
-        AccountState, Accounts, Arc, Availability, BiometricSetup, Event, LockReason, Service,
+        AccountState, Accounts, Arc, Availability, BiometricSetup, LockReason, Service,
         ServiceError, Shortcut, now_ms,
     };
     use crate::Secret;
     use crate::account::{Method, SignInStep, is_pin_too_short};
     use crate::biometrics::Saved;
     use crate::bridge::Request;
-    use crate::browsers::Proof;
     use crate::detail::ItemDetail;
     use crate::draft::Draft;
     use crate::preferences::{self, Preferences};
+    use crate::proof::Proof;
     use crate::vault::{Code, Found, Index};
 
     /// Bytes. The export of a very large vault has a few million.
@@ -331,7 +396,7 @@ pub mod requests {
                 .register(&self.server, &self.email, &self.password)
                 .await?;
             if step == SignInStep::Done {
-                it.events.emit(Event::Unlocked);
+                it.unlocked();
             }
             Ok(step)
         }
@@ -350,7 +415,7 @@ pub mod requests {
                 .sign_in(&self.server, &self.email, &self.password)
                 .await?;
             if step == SignInStep::Done {
-                it.events.emit(Event::Unlocked);
+                it.unlocked();
             }
             Ok(step)
         }
@@ -368,7 +433,7 @@ pub mod requests {
                 .await
                 .second_factor(self.method, &self.code)
                 .await?;
-            it.events.emit(Event::Unlocked);
+            it.unlocked();
             Ok(())
         }
     }
@@ -391,7 +456,7 @@ pub mod requests {
         async fn run(self, it: Arc<Service>) -> Result<(), ServiceError> {
             it.accounts.lock().await.unlock(&self.password).await?;
             it.biometrics.cancel().await;
-            it.events.emit(Event::Unlocked);
+            it.unlocked();
             Ok(())
         }
     }
@@ -419,7 +484,7 @@ pub mod requests {
             }
             result?;
             if !was_open {
-                it.events.emit(Event::Unlocked);
+                it.unlocked();
             }
             Ok(())
         }
@@ -766,14 +831,7 @@ pub mod requests {
         async fn run(self, it: Arc<Service>) -> Result<(), ServiceError> {
             match self.proof {
                 Proof::Unlocked => {}
-                Proof::Password(password) => it.accounts.lock().await.check(&password).await?,
-                Proof::Fingerprint { pin } => {
-                    let _turn = it.asking.try_lock().map_err(|_| ServiceError::Cancelled)?;
-                    let id = Accounts::biometric_key(&it.files)?;
-                    let answer = it.biometrics.release(&id.to_string()).await;
-                    let accounts = it.accounts.lock().await;
-                    accounts.biometrics_answered(id, answer, pin).await?;
-                }
+                proof => drop(it.prover().prove(proof).await?),
             }
             let browsers = it.browsers()?;
             let browser = browsers.answer(&self.asking, true)?;
@@ -828,7 +886,7 @@ pub mod requests {
     impl Request<Service> for Quit {
         type Reply = ();
         async fn run(self, it: Arc<Service>) -> Result<(), ServiceError> {
-            it.vault.lock();
+            it.agents.lock(LockReason::Quit, false);
             if let Some(browsers) = &it.browsers {
                 browsers.locked(LockReason::Quit.name());
                 browsers.stop().await;

@@ -14,6 +14,7 @@ use oriel_domain::totp::{parse_otp, totp_at};
 use oriel_ipc_proto::seal_unlock_session;
 use zeroize::Zeroizing;
 
+use crate::agents::{AgentLogin, LoginFacts};
 use crate::detail::{ItemDetail, value};
 use crate::draft::Draft;
 use crate::records::Record;
@@ -229,6 +230,36 @@ impl Vault {
                 return code_of(&value.text).map(|it| it.text);
             }
             Ok(Zeroizing::new(value.text.into_owned()))
+        })
+    }
+
+    pub fn user_id(&self) -> Result<String, ServiceError> {
+        self.with(|it| Ok(it.user_id.clone()))
+    }
+
+    /// A login with its secret, for a request that the user has approved. Asking for the master
+    /// password was part of that.
+    pub fn agent_login(&self, item_id: &str) -> Result<AgentLogin, ServiceError> {
+        self.with(|open| {
+            let item = open.item(item_id)?;
+            AgentLogin::of(item_id, &item).ok_or(ServiceError::NotFound)
+        })
+    }
+
+    /// Every login that agents could use, by name.
+    pub fn agent_logins(&self) -> Result<Vec<LoginFacts>, ServiceError> {
+        self.with(|open| {
+            let list = open.vault.list(now_ms())?;
+            let items = list.items.into_iter().map(|it| it.summary).filter(|it| {
+                matches!(it.kind, ItemKind::Login | ItemKind::ApiKey) && it.deleted_at.is_none()
+            });
+            let mut logins = Vec::new();
+            for item in items {
+                let login = AgentLogin::of(&item.id, &open.item(&item.id)?);
+                logins.extend(login.map(|it| it.facts));
+            }
+            logins.sort_by_cached_key(|it| it.name.to_lowercase());
+            Ok(logins)
         })
     }
 
