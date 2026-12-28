@@ -5,7 +5,7 @@ members = ["crates/*"]
 exclude = ["server"]
 
 [workspace.package]
-version = "0.2.1"
+version = "0.2.2"
 edition = "2024"
 rust-version = "1.100.1"
 license = "MIT"
@@ -13,11 +13,11 @@ repository = "https://github.com/Apagafuegos/oriel-desktop"
 publish = false
 
 [workspace.dependencies]
-oriel-bridge = { path = "crates/oriel-bridge", version = "0.2.1" }
-oriel-endpoint = { path = "crates/oriel-endpoint", version = "0.2.1" }
-oriel-platform = { path = "crates/oriel-platform", version = "0.2.1" }
-oriel-services = { path = "crates/oriel-services", version = "0.2.1" }
-oriel-ui = { path = "crates/oriel-ui", version = "0.2.1" }
+oriel-bridge = { path = "crates/oriel-bridge", version = "0.2.2" }
+oriel-endpoint = { path = "crates/oriel-endpoint", version = "0.2.2" }
+oriel-platform = { path = "crates/oriel-platform", version = "0.2.2" }
+oriel-services = { path = "crates/oriel-services", version = "0.2.2" }
+oriel-ui = { path = "crates/oriel-ui", version = "0.2.2" }
 
 # Other Oriel repositories, always by release.
 oriel-client = { git = "https://github.com/Apagafuegos/oriel-core", tag = "v0.8.0" }
