@@ -201,7 +201,7 @@ impl BrowsersCard {
             Pairing::Waiting => vec![say(t(Text::BrowsersWaiting)), cancel(cx)],
             Pairing::Comparing {
                 words,
-                browser,
+                name,
                 is_confirmed,
             } => {
                 let words = words.iter().map(|word| {
@@ -221,7 +221,7 @@ impl BrowsersCard {
                     .children(words)
                     .into_any_element();
                 if *is_confirmed {
-                    let other = say(named(Text::BrowsersOther, browser));
+                    let other = say(named(Text::BrowsersOther, name));
                     return vec![words, other, cancel(cx)];
                 }
                 let buttons = div()
@@ -237,7 +237,7 @@ impl BrowsersCard {
                         ),
                     )
                     .child(Self::cancel("different", t(Text::BrowsersDifferent), cx));
-                let question = say(named(Text::BrowsersCompare, browser));
+                let question = say(named(Text::BrowsersCompare, name));
                 vec![question, words, buttons.into_any_element()]
             }
             Pairing::Ended(problem) => {

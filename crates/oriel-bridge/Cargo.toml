@@ -11,6 +11,8 @@ publish.workspace = true
 [dependencies]
 base64.workspace = true
 dirs.workspace = true
+oriel-crypto.workspace = true
+oriel-domain.workspace = true
 oriel-endpoint.workspace = true
 oriel-ipc-proto.workspace = true
 serde.workspace = true
@@ -25,7 +27,7 @@ zeroize.workspace = true
 windows-registry.workspace = true
 
 [dev-dependencies]
-oriel-crypto.workspace = true
+tokio = { workspace = true, features = ["test-util"] }
 
 [lints]
 workspace = true

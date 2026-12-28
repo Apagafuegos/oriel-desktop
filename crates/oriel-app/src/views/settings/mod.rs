@@ -309,7 +309,7 @@ impl Settings {
 }
 
 /// What a card is about, and how it stands with it.
-fn heading(
+pub(super) fn heading(
     id: &'static str,
     image: &'static str,
     title: SharedString,
@@ -339,7 +339,7 @@ fn heading(
         }))
 }
 
-fn card(cx: &App) -> Div {
+pub(super) fn card(cx: &App) -> Div {
     let it = palette(cx);
     div()
         .flex()

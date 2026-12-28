@@ -10,6 +10,8 @@ pub struct Preferences {
     pub keeps_running: bool,
     /// The user has seen that it does.
     pub knows_it_runs: bool,
+    /// Logins that are approved for agents go on working when the vault locks itself.
+    pub agents_outlast_lock: bool,
 }
 
 impl Default for Preferences {
@@ -18,6 +20,7 @@ impl Default for Preferences {
             hotkey: Some(oriel_platform::DEFAULT_HOTKEY.to_owned()),
             keeps_running: true,
             knows_it_runs: false,
+            agents_outlast_lock: true,
         }
     }
 }

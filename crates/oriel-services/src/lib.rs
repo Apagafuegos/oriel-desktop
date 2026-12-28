@@ -2,6 +2,7 @@
 //! synchronization. Runs on a runtime of its own, see [`bridge`].
 
 mod account;
+pub mod agents;
 mod biometrics;
 pub mod bridge;
 mod browsers;
@@ -11,6 +12,7 @@ mod error;
 mod files;
 mod net;
 mod preferences;
+mod proof;
 mod records;
 mod search;
 mod server_url;
@@ -20,13 +22,12 @@ mod vault;
 
 pub use account::{Method, SignInStep};
 pub use biometrics::{MIN_PIN, Shortcut};
-pub use browsers::Proof;
 pub use detail::{Field, FieldValue, ItemDetail};
 pub use draft::{Draft, InputKind, PublicKey};
 pub use error::ServiceError;
 pub use oriel_bridge::manifests::{Installed, unregister as unregister_browsers};
 pub use oriel_bridge::{
-    Asking, BridgeState, Browser, EndpointError, Pairing, PairingProblem, Show, endpoint,
+    Asking, BridgeState, Browser, EndpointError, Machine, Pairing, PairingProblem, Show, endpoint,
 };
 pub use oriel_client::Arrange;
 pub use oriel_domain::SecretString;
@@ -34,6 +35,7 @@ pub use oriel_domain::generator;
 pub use oriel_domain::models::{self, ItemKind, ItemSummary};
 pub use oriel_platform::{Availability, BiometricVault};
 pub use preferences::Preferences;
+pub use proof::Proof;
 pub use search::Search;
 pub use service::{AccountState, BiometricSetup, Event, LockReason, Service, requests};
 pub use vault::{Code, FolderName, Found, Index, Organize};

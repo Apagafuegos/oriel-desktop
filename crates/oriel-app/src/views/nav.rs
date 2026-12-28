@@ -25,6 +25,7 @@ pub enum Place {
     Tag(String),
     Trash,
     /// These are no places of items.
+    Agents,
     Organize,
     Settings,
 }
@@ -80,7 +81,7 @@ impl Place {
             Self::Folder(id) => item.folder_id.as_ref() == Some(id),
             Self::NoFolder => item.folder_id.is_none(),
             Self::Tag(tag) => item.tags.contains(tag),
-            Self::Trash | Self::Organize | Self::Settings => false,
+            Self::Trash | Self::Agents | Self::Organize | Self::Settings => false,
         }
     }
 
@@ -97,6 +98,7 @@ impl Place {
             Self::NoFolder => t(Text::EditNoFolder),
             Self::Tag(tag) => tag.clone().into(),
             Self::Trash => t(Text::NavTrash),
+            Self::Agents => t(Text::AgentsTitle),
             Self::Organize => t(Text::OrganizeTitle),
             Self::Settings => t(Text::AppSettings),
         }
@@ -146,6 +148,7 @@ pub struct Nav {
     index: std::sync::Arc<Index>,
     place: Place,
     is_narrow: bool,
+    has_agents: bool,
     has_settings: bool,
     scroll: ScrollHandle,
     on_go: OnGo,
@@ -166,11 +169,18 @@ impl Nav {
             index,
             place,
             is_narrow,
+            has_agents: false,
             has_settings,
             scroll,
             on_go: std::rc::Rc::new(on_go),
             on_lock: Box::new(on_lock),
         }
+    }
+
+    /// Whether there is a place for agents.
+    pub const fn agents(mut self, has_agents: bool) -> Self {
+        self.has_agents = has_agents;
+        self
     }
 
     fn entry(
@@ -357,6 +367,10 @@ impl Nav {
             places.push(self.place(("tag", at), TAG, tag.to_owned().into(), place, cx));
         }
         let trash = self.place("trash", "vault.trash", t(Text::NavTrash), Place::Trash, cx);
+        let agents = self.has_agents.then(|| {
+            let label = t(Text::AgentsTitle);
+            self.place("agents", "state.agentActive", label, Place::Agents, cx)
+        });
         // Where there is room, the headings have a button for it.
         let organize = self.is_narrow.then(|| {
             let label = t(Text::OrganizeTitle);
@@ -433,6 +447,7 @@ impl Nav {
                     .gap(u(Px(2.0)))
                     .children(organize)
                     .child(trash)
+                    .children(agents)
                     .children(settings)
                     .child(lock.on_click(self.on_lock)),
             )
