@@ -1,5 +1,6 @@
 //! The open vault: its places, the items of one of them, and one item.
 
+use std::collections::HashSet;
 use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Duration;
@@ -8,25 +9,28 @@ use oriel_services::requests::{DeclineBiometrics, GetBiometrics, GetIndex, TurnO
 use oriel_services::{BiometricSetup, Draft, Index, ItemKind, ItemSummary, Search, ServiceError};
 use oriel_ui::gpui::prelude::*;
 use oriel_ui::gpui::{
-    AnyElement, App, Context, Entity, EventEmitter, FocusHandle, Role, ScrollHandle,
-    ScrollStrategy, SharedString, Task, UniformListScrollHandle, Window, div, px, uniform_list,
+    AnyElement, App, ClickEvent, Context, Entity, EventEmitter, FocusHandle, Role, ScrollHandle,
+    ScrollStrategy, SharedString, Task, Toggled, UniformListScrollHandle, Window, div, px,
+    uniform_list,
 };
 use oriel_ui::{
     Button, ButtonKind, IconButton, InputEvent, InputState, Moves, Px, Scrollbar, TextField,
-    Typeset, icon, mark, notice, palette, radius, space, text_input, typography, u,
+    Typeset, check, icon, mark, notice, palette, radius, space, text_input, typography, u,
 };
 
 use super::detail::{Detail, DetailEvent};
 use super::form::{FormEvent, ItemForm};
 use super::look::{copy_label, main_field, short_labels, signs, tile_of};
 use super::nav::{KINDS, NARROW_RAIL, Nav, Place, RAIL, icon_of, type_name};
+use super::organize::{GoTo, Organizer};
+use super::picked::{Picked, PickedEvent};
 use super::settings::{Changed, Settings};
 use crate::Services;
 use crate::copying::{Copying, LookAt, Told, keys};
-use crate::texts::{Message, Text, count, error_text, field_label, m, t};
+use crate::texts::{Message, Text, count, error_text, field_label, m, named, t};
 use oriel_ui::keymap::{
     CopyCode, CopyPassword, CopyUsername, EditItem, FocusSearch, GoBack, LockVault, NewItem,
-    OpenItem, SaveItem, SelectNext, SelectPrevious,
+    OpenItem, PickAll, PickItem, SaveItem, SelectNext, SelectPrevious,
 };
 
 /// Below this, the rail shows only icons.
@@ -84,6 +88,15 @@ pub struct Workspace {
     /// `None` until the services have answered.
     setup: Option<BiometricSetup>,
     settings: Option<Entity<Settings>>,
+    organizer: Option<Entity<Organizer>>,
+    /// Items that the user wants to change together. They stay while the user searches for more.
+    picked: HashSet<String>,
+    /// Every row has a box, also while nothing is picked yet.
+    is_picking: bool,
+    /// Where a selection of several in a row begins.
+    anchor: Option<String>,
+    /// There while something is picked.
+    picking: Option<Entity<Picked>>,
 }
 
 impl Workspace {
@@ -117,6 +130,7 @@ impl Workspace {
         })
         .detach();
         cx.subscribe_in(&copying, window, |this, _, LookAt(id), window, cx| {
+            this.unpick(cx);
             if this.selected.as_ref() != Some(id) {
                 this.select(Some(id.clone()), window, cx);
             }
@@ -156,6 +170,11 @@ impl Workspace {
             lists: 0,
             setup: None,
             settings: None,
+            organizer: None,
+            picked: HashSet::new(),
+            is_picking: false,
+            anchor: None,
+            picking: None,
         };
         this.load(window, cx);
         this.load_setup(cx);
@@ -183,7 +202,8 @@ impl Workspace {
     /// Shows one item, or does so once the list has it.
     pub fn look_at(&mut self, id: String, window: &mut Window, cx: &mut Context<Self>) {
         self.leave(window, cx, move |this, window, cx| {
-            this.settings = None;
+            (this.settings, this.organizer) = (None, None);
+            this.unpick(cx);
             this.wanted = Some(id.clone());
             this.show_wanted(window, cx);
             this.rest(window, cx);
@@ -300,6 +320,8 @@ impl Workspace {
             let _ = this.update_in(cx, |this, window, cx| {
                 match index {
                     Ok(index) => {
+                        // It may be about what has just changed.
+                        let told = this.told.take();
                         this.search = Search::new(index.clone());
                         this.index = index;
                         this.is_loaded = true;
@@ -309,6 +331,12 @@ impl Workspace {
                         }
                         this.show_wanted(window, cx);
                         this.fill(window, cx);
+                        this.told = told.or(this.told.take());
+                        this.renew_picked(window, cx);
+                        if let Some(organizer) = &this.organizer {
+                            let index = this.index.clone();
+                            organizer.update(cx, |it, cx| it.set_index(index, cx));
+                        }
                         if let Adding::Form(form) = &this.adding {
                             let index = this.index.clone();
                             form.update(cx, |it, cx| it.set_index(index, cx));
@@ -396,6 +424,7 @@ impl Workspace {
     }
 
     fn open_form(&mut self, draft: Draft, window: &mut Window, cx: &mut Context<Self>) {
+        self.unpick(cx);
         let (services, index) = (self.services.clone(), self.index.clone());
         let form = cx.new(|cx| ItemForm::new(services, index, draft, window, cx));
         cx.subscribe_in(&form, window, |this, _, event, window, cx| {
@@ -420,7 +449,8 @@ impl Workspace {
     /// Adds an item. In a place of one kind, it is of that kind.
     fn add(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.leave(window, cx, |this, window, cx| {
-            if this.settings.is_some() {
+            this.unpick(cx);
+            if this.has_page() {
                 this.go(Place::All, window, cx);
             }
             if let Place::Kind(kind) = this.place.clone() {
@@ -530,6 +560,190 @@ impl Workspace {
         cx.notify();
     }
 
+    /// Whether something other than items is on the screen.
+    const fn has_page(&self) -> bool {
+        self.settings.is_some() || self.organizer.is_some()
+    }
+
+    fn unpick(&mut self, cx: &mut Context<Self>) {
+        self.picked.clear();
+        self.is_picking = false;
+        (self.anchor, self.picking) = (None, None);
+        cx.notify();
+    }
+
+    /// Shows what can be done with what is picked now, if that is anything.
+    fn renew_picked(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let is_trash = self.place == Place::Trash;
+        let items = self.index.items.iter();
+        let items: Vec<_> = items
+            .filter(|it| self.picked.contains(&it.id) && it.deleted_at.is_some() == is_trash)
+            .cloned()
+            .collect();
+        self.picked = items.iter().map(|it| it.id.clone()).collect();
+        if items.is_empty() {
+            // In a narrow window, the list has to come back.
+            self.is_item_open &= self.picking.is_none();
+            self.picking = None;
+            return cx.notify();
+        }
+        let index = self.index.clone();
+        if let Some(picking) = &self.picking {
+            return picking.update(cx, |it, cx| it.renew(index, items, cx));
+        }
+        self.is_item_open = false;
+        let services = self.services.clone();
+        let picking = cx.new(|cx| Picked::new(services, index, items, window, cx));
+        cx.subscribe_in(&picking, window, |this, _, event, window, cx| {
+            this.is_item_open = false;
+            match event {
+                PickedEvent::Back => {}
+                PickedEvent::Closed => this.unpick(cx),
+                PickedEvent::Done(text) => {
+                    this.tell(text.clone(), cx);
+                    this.unpick(cx);
+                }
+            }
+            cx.notify();
+            this.rest(window, cx);
+        })
+        .detach();
+        self.picking = Some(picking);
+        cx.notify();
+    }
+
+    fn toggle_picking(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.is_picking {
+            return self.unpick(cx);
+        }
+        self.leave(window, cx, |this, _, cx| {
+            this.is_picking = true;
+            cx.notify();
+        });
+    }
+
+    /// Picks an item, or no longer.
+    pub fn pick(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let id = id.to_owned();
+        self.leave(window, cx, move |this, window, cx| {
+            if !this.picked.remove(&id) {
+                this.picked.insert(id.clone());
+            }
+            this.is_picking = true;
+            this.anchor = Some(id.clone());
+            this.renew_picked(window, cx);
+            this.rest(window, cx);
+        });
+    }
+
+    /// Picks everything from the last one to this one.
+    fn pick_to(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let id = id.to_owned();
+        self.leave(window, cx, move |this, window, cx| {
+            let ids: Vec<_> = this
+                .rows
+                .iter()
+                .map(|it| &this.index.items[*it].id)
+                .collect();
+            let from = this.anchor.as_ref().or(this.selected.as_ref());
+            let at = |id: Option<&String>| ids.iter().position(|it| Some(*it) == id);
+            let Some(to) = at(Some(&id)) else { return };
+            let from = at(from).unwrap_or(to);
+            let range = from.min(to)..=from.max(to);
+            let added: Vec<_> = ids[range].iter().map(|it| (*it).clone()).collect();
+            this.anchor.get_or_insert_with(|| ids[from].clone());
+            this.is_picking = true;
+            this.picked.extend(added);
+            this.renew_picked(window, cx);
+            this.rest(window, cx);
+        });
+    }
+
+    /// Picks everything that the list shows.
+    pub fn pick_all(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.leave(window, cx, |this, window, cx| {
+            let rows = this.rows.iter();
+            let ids: Vec<_> = rows.map(|it| this.index.items[*it].id.clone()).collect();
+            this.is_picking = true;
+            this.picked.extend(ids);
+            this.renew_picked(window, cx);
+        });
+    }
+
+    fn click(
+        &mut self,
+        id: String,
+        event: &ClickEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let keys = event.modifiers();
+        if keys.shift {
+            return self.pick_to(&id, window, cx);
+        }
+        if keys.secondary(cx) || self.is_picking {
+            return self.pick(&id, window, cx);
+        }
+        self.leave(window, cx, move |this, window, cx| {
+            this.is_item_open = true;
+            this.select(Some(id.clone()), window, cx);
+            this.rest(window, cx);
+            cx.notify();
+        });
+    }
+
+    /// How many are picked, below the list so that no row moves.
+    fn pick_bar(&self, has_two_panes: bool, cx: &mut Context<Self>) -> Option<AnyElement> {
+        if !self.is_picking {
+            return None;
+        }
+        let it = palette(cx);
+        let is_all = self
+            .rows
+            .iter()
+            .all(|it| self.picked.contains(&self.index.items[*it].id));
+        let bar = div()
+            .flex()
+            .flex_none()
+            .flex_wrap()
+            .items_center()
+            .gap(u(space::X1))
+            .pl(u(space::X5))
+            .pr(u(space::X3))
+            .py(u(space::X2))
+            .border_t_1()
+            .border_color(it.border_divider)
+            .child(
+                div()
+                    .id("pick-count")
+                    .role(Role::Status)
+                    .flex_1()
+                    .typeset(&typography::LABEL)
+                    .child(count(Text::PickCount, self.picked.len())),
+            )
+            .when(!is_all, |this| {
+                this.child(
+                    Button::new("pick-all", t(Text::PickAll), ButtonKind::Quiet)
+                        .on_click(cx.listener(|this, _, window, cx| this.pick_all(window, cx))),
+                )
+            })
+            .when(!has_two_panes && !self.picked.is_empty(), |this| {
+                this.child(
+                    Button::new("pick-change", t(Text::PickChange), ButtonKind::Primary).on_click(
+                        cx.listener(|this, _, _, cx| {
+                            this.is_item_open = true;
+                            cx.notify();
+                        }),
+                    ),
+                )
+            })
+            .child(
+                IconButton::new("pick-none", "action.close", m(Message::ActionCancel))
+                    .on_click(cx.listener(|this, _, _, cx| this.unpick(cx))),
+            );
+        Some(bar.into_any_element())
+    }
+
     fn step(&mut self, by: isize, window: &mut Window, cx: &mut Context<Self>) {
         let selected = self.selected.as_ref();
         let rows = self.rows.iter();
@@ -548,7 +762,19 @@ impl Workspace {
     }
 
     pub fn go(&mut self, place: Place, window: &mut Window, cx: &mut Context<Self>) {
-        self.settings = None;
+        (self.settings, self.organizer) = (None, None);
+        self.unpick(cx);
+        if place == Place::Organize {
+            let (services, index) = (self.services.clone(), self.index.clone());
+            let organizer = cx.new(|cx| Organizer::new(services, index, window, cx));
+            cx.subscribe_in(&organizer, window, |this, _, GoTo(place), window, cx| {
+                this.go(place.clone(), window, cx);
+                this.rest(window, cx);
+            })
+            .detach();
+            self.organizer = Some(organizer);
+            window.focus(&self.focus, cx);
+        }
         if place == Place::Settings
             && let Some(setup) = self.setup
         {
@@ -580,7 +806,30 @@ impl Workspace {
                 return cx.notify();
             }
         }
-        if self.settings.is_some() {
+        if self.is_picking {
+            // In a narrow window, first back to the list with what is picked.
+            if self.is_item_open && window.viewport_size().width < px(TWO_PANES) {
+                self.is_item_open = false;
+            } else if !self.query.read(cx).value().is_empty() {
+                // What is picked stays for the next search.
+                self.query.update(cx, |it, cx| {
+                    it.set_value("", window, cx);
+                    it.focus(window, cx);
+                });
+                self.fill(window, cx);
+                return;
+            } else {
+                self.unpick(cx);
+            }
+            self.rest(window, cx);
+            return cx.notify();
+        }
+        if let Some(organizer) = &self.organizer
+            && organizer.update(cx, Organizer::cancel)
+        {
+            return window.focus(&self.focus, cx);
+        }
+        if self.has_page() {
             self.go(Place::All, window, cx);
         }
         if self.is_item_open {
@@ -619,6 +868,20 @@ impl Workspace {
     }
 
     #[cfg(test)]
+    pub fn tags(&self) -> Vec<(String, usize)> {
+        let tags = self.index.tags().into_iter();
+        tags.map(|(tag, count)| (tag.to_owned(), count)).collect()
+    }
+    #[cfg(test)]
+    pub fn organizer(&self) -> Option<Entity<Organizer>> {
+        self.organizer.clone()
+    }
+    #[cfg(test)]
+    pub fn picking(&self) -> Option<Entity<Picked>> {
+        self.picking.clone()
+    }
+
+    #[cfg(test)]
     pub fn shown(&self) -> Vec<String> {
         let rows = self.rows.iter();
         rows.map(|it| self.index.items[*it].name.clone()).collect()
@@ -627,7 +890,7 @@ impl Workspace {
     /// Puts the focus where the keys for the list work.
     pub fn rest(&self, window: &mut Window, cx: &mut Context<Self>) {
         // The list may not be there, as in a narrow window.
-        let is_list_shown = self.settings.is_none()
+        let is_list_shown = !self.has_page()
             && (!self.is_item_open || window.viewport_size().width >= px(TWO_PANES));
         let place = if is_list_shown {
             &self.list_focus
@@ -638,7 +901,7 @@ impl Workspace {
     }
 
     fn copy(&self, fields: &[&str], window: &mut Window, cx: &mut Context<Self>) {
-        if let (Some(detail), Adding::No) = (&self.detail, &self.adding) {
+        if let (Some(detail), Adding::No, None) = (&self.detail, &self.adding, &self.picking) {
             detail.update(cx, |it, cx| it.copy_first(fields, window, cx));
         }
     }
@@ -651,7 +914,9 @@ impl Workspace {
             Adding::Kind => true,
             Adding::Form(form) => form.read(cx).is_new(),
         };
-        let is_selected = !is_adding && self.selected.as_ref() == Some(&item.id);
+        let is_open = !is_adding && self.selected.as_ref() == Some(&item.id);
+        let is_picked = self.picked.contains(&item.id);
+        let is_selected = if self.is_picking { is_picked } else { is_open };
         let id = item.id.clone();
         let subtitle = item.subtitle.clone().filter(|it| !it.is_empty());
         let is_copyable = main_field(&item.kind).is_some() && item.deleted_at.is_none();
@@ -680,7 +945,7 @@ impl Workspace {
             .rounded(u(radius::LG))
             .border_2()
             .border_color(oriel_ui::gpui::transparent_black())
-            .when(is_selected && has_keys, |this| this.border_color(it.focus))
+            .when(is_open && has_keys, |this| this.border_color(it.focus))
             .cursor_pointer()
             .when(is_selected, |this| this.bg(it.surface_selected))
             .when(!is_selected, |this| {
@@ -688,7 +953,7 @@ impl Workspace {
             })
             .child(
                 // Its own ground would be the one of the row.
-                tile_of(item, Px(38.0), cx),
+                self.row_tile(at, item, is_picked, cx),
             )
             .child(
                 div()
@@ -716,16 +981,57 @@ impl Workspace {
             )
             .children(labels)
             .children(self.row_copy(at, item, cx))
-            .on_click(cx.listener(move |this, _, window, cx| {
-                let id = id.clone();
-                this.leave(window, cx, move |this, window, cx| {
-                    this.is_item_open = true;
-                    this.select(Some(id.clone()), window, cx);
-                    this.rest(window, cx);
-                    cx.notify();
-                });
+            .on_click(cx.listener(move |this, event, window, cx| {
+                this.click(id.clone(), event, window, cx);
             }));
         Some(row.into_any_element())
+    }
+
+    /// What the item is recognized by. Under the pointer and while the user picks, it is a box.
+    fn row_tile(
+        &self,
+        at: usize,
+        item: &ItemSummary,
+        is_picked: bool,
+        cx: &Context<Self>,
+    ) -> AnyElement {
+        let id = item.id.clone();
+        let pick = div()
+            .id(("row-pick", at))
+            .role(Role::CheckBox)
+            .aria_label(named(Text::PickItem, &item.name))
+            .aria_toggled(if is_picked {
+                Toggled::True
+            } else {
+                Toggled::False
+            })
+            .absolute()
+            .inset_0()
+            .flex()
+            .items_center()
+            .justify_center()
+            .when(!self.is_picking, |this| {
+                this.invisible().group_hover("row", Styled::visible)
+            })
+            .child(check(is_picked, cx))
+            .on_click(cx.listener(move |this, event: &ClickEvent, window, cx| {
+                cx.stop_propagation();
+                if event.modifiers().shift {
+                    this.pick_to(&id, window, cx);
+                } else {
+                    this.pick(&id, window, cx);
+                }
+            }));
+        let tile = div()
+            .when(self.is_picking, Styled::invisible)
+            .group_hover("row", Styled::invisible)
+            .child(tile_of(item, Px(38.0), cx));
+        div()
+            .relative()
+            .flex_none()
+            .child(tile)
+            .child(pick)
+            .into_any_element()
     }
 
     /// Copies what the item is mostly for. Appears under the pointer.
@@ -959,6 +1265,22 @@ impl Render for Workspace {
                             .label_hidden()
                             .leading(icon("action.search", it.text_muted)),
                     )
+                    .when(!self.rows.is_empty() || self.is_picking, |this| {
+                        let pick = IconButton::new("pick", "state.success", t(Text::PickSeveral));
+                        this.child(
+                            pick.size(u(Px(40.0)))
+                                .border_1()
+                                .border_color(it.border_control)
+                                .bg(if self.is_picking {
+                                    it.surface_selected
+                                } else {
+                                    it.surface_raised
+                                })
+                                .on_click(cx.listener(|this, _, window, cx| {
+                                    this.toggle_picking(window, cx);
+                                })),
+                        )
+                    })
                     .child(
                         IconButton::new("new-item", "action.add", t(Text::ItemNew))
                             .keys(keys("N", cx))
@@ -970,6 +1292,7 @@ impl Render for Workspace {
                     ),
             )
             .child(self.list(cx))
+            .children(self.pick_bar(has_two_panes, cx))
             .children(states)
             .children(self.offer(cx))
             .when(!is_detail_shown, |this| this.children(self.message(cx)));
@@ -979,6 +1302,11 @@ impl Render for Workspace {
             .min_w_0()
             .h_full()
             .map(|this| match (&self.adding, &self.detail) {
+                (Adding::No, _) if self.picking.is_some() => {
+                    this.children(self.picking.clone().inspect(|picking| {
+                        picking.update(cx, |it, _| it.can_go_back = !has_two_panes);
+                    }))
+                }
                 (Adding::Form(form), _) => this.child(form.clone()),
                 (Adding::Kind, _) => this.child(self.kinds(cx)),
                 (Adding::No, Some(detail)) => {
@@ -1005,7 +1333,7 @@ impl Render for Workspace {
             .flex()
             .size_full()
             .on_action(cx.listener(|this, _: &FocusSearch, window, cx| {
-                if this.settings.is_some() {
+                if this.has_page() {
                     this.go(Place::All, window, cx);
                 }
                 // In a narrow window, the form would vanish with its changes.
@@ -1024,21 +1352,31 @@ impl Render for Workspace {
                 cx.listener(|this, _: &SelectPrevious, window, cx| this.step(-1, window, cx)),
             )
             .on_action(cx.listener(|this, _: &OpenItem, window, cx| {
-                if this.detail.is_some() {
+                if this.detail.is_some() || this.picking.is_some() {
                     this.is_item_open = true;
                     this.rest(window, cx);
                 }
                 cx.notify();
             }))
             .on_action(cx.listener(|this, _: &NewItem, window, cx| this.add(window, cx)))
+            .on_action(cx.listener(|this, _: &PickAll, window, cx| this.pick_all(window, cx)))
+            .on_action(cx.listener(|this, _: &PickItem, window, cx| {
+                if let Some(id) = this.selected.clone() {
+                    this.pick(&id, window, cx);
+                }
+            }))
             .on_action(cx.listener(|this, _: &EditItem, window, cx| {
-                if let (Some(detail), Adding::No) = (&this.detail, &this.adding) {
+                if let (Some(detail), Adding::No, None) =
+                    (&this.detail, &this.adding, &this.picking)
+                {
                     detail.update(cx, |it, cx| it.edit(window, cx));
                 }
             }))
             .on_action(cx.listener(|this, _: &SaveItem, window, cx| {
                 if let Adding::Form(form) = &this.adding {
                     form.update(cx, |it, cx| it.save(window, cx));
+                } else if let Some(picking) = &this.picking {
+                    picking.update(cx, |it, cx| it.save(window, cx));
                 }
             }))
             .on_action(cx.listener(|this, _: &CopyUsername, window, cx| {
@@ -1051,11 +1389,14 @@ impl Render for Workspace {
                 cx.listener(|this, _: &CopyCode, window, cx| this.copy(&["totp"], window, cx)),
             )
             .child(nav)
-            .map(|this| match &self.settings {
-                Some(settings) => {
+            .map(|this| match (&self.settings, &self.organizer) {
+                (Some(settings), _) => {
                     this.child(div().flex_1().min_w_0().h_full().child(settings.clone()))
                 }
-                None => this
+                (_, Some(organizer)) => {
+                    this.child(div().flex_1().min_w_0().h_full().child(organizer.clone()))
+                }
+                _ => this
                     .when(has_two_panes || !self.is_item_open, |this| this.child(list))
                     .when(is_detail_shown, |this| this.child(detail)),
             })

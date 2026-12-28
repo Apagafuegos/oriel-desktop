@@ -18,6 +18,9 @@ actions!(
         NewItem,
         EditItem,
         SaveItem,
+        /// Selects the item for a change to many, or no longer.
+        PickItem,
+        PickAll,
         /// In the quick search: what most people want from the item.
         UseItem,
         ShowInVault,
@@ -55,6 +58,11 @@ pub fn bind_keys(cx: &mut App) {
             KeyBinding::new("enter", OpenItem, context),
         ]);
     }
+    let list = Some("Workspace > List");
+    keys.extend([
+        KeyBinding::new("space", PickItem, list),
+        KeyBinding::new(either("cmd-a", "ctrl-a"), PickAll, list),
+    ]);
     // The quick search has a window of its own.
     let quick = Some("Launcher");
     let field = Some("Launcher > Input");
