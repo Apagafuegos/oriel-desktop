@@ -180,9 +180,12 @@ impl Service {
             endpoint,
             vault,
             agents.clone(),
-            desk,
+            desk.clone(),
             events.clone(),
         );
+        if let Some(desk) = &desk {
+            desk.attach_bridge(bridge.clone());
+        }
         // Whatever has locked the vault, the browsers hear of it.
         let (theirs, mut heard) = (bridge.clone(), events.stream());
         tokio::spawn(async move {

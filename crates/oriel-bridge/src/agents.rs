@@ -47,6 +47,9 @@ pub trait AgentDesk: Send + Sync + 'static {
     fn is_greeting(&self, message: &[u8]) -> bool;
     /// Tells the agent that the user has stopped it.
     fn farewell(&self) -> Vec<u8>;
+    /// Called once the local browser bridge is running so the holder can route
+    /// approved `ToHolder::BrowserFill` requests to the paired browser extension.
+    fn attach_bridge(&self, _bridge: crate::Bridge) {}
     /// Runs until one side ends. The future is dropped when the user stops the agents or removes
     /// this one, and everything that it does has to end with it.
     fn serve(&self, link: AgentLink) -> Serving;

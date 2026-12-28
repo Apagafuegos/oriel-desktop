@@ -6,16 +6,17 @@
 //! approval revocation aborts in-flight traffic immediately.
 
 use std::collections::HashMap;
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 use oriel_agent_proto::{
-    AGENT_PROTO_VERSION, GrantInfo, LoginName, MAX_DATA_CHUNK_BYTES, Refusal, RequestHead, RunId,
-    ToAgent, ToHolder, decode_to_holder, encode_to_agent,
+    AGENT_PROTO_VERSION, BrowserTarget, GrantInfo, LoginName, MAX_DATA_CHUNK_BYTES, Refusal,
+    RequestHead, RunId, ToAgent, ToHolder, decode_to_holder, encode_to_agent,
 };
-use oriel_bridge::{AgentDesk, AgentId, AgentLink, NotUnderstood, Serving};
+use oriel_bridge::{AgentDesk, AgentId, AgentLink, Bridge, NotUnderstood, Serving};
 use oriel_domain::agent::{AccessLevel, SecretHandle, SecretPlace, classify_http_request};
 use oriel_domain::services::{KnownService, find_service_by_host, find_service_by_id};
 use oriel_holder::{BoundSecret, HolderEngine, HolderError, PlaceholderRegistry};
+use oriel_ipc_proto::{AgentFillErrorCode, AgentFillOutcome, FieldKind};
 
 use super::{Access, AgentCall, AgentService, CallResult, Granted, Refused, Want};
 use crate::now_ms;
@@ -32,18 +33,24 @@ pub fn holder_desk(agents: AgentService) -> Arc<dyn AgentDesk> {
     Arc::new(DesktopHolderDesk {
         agents,
         engine: HolderEngine::new(),
+        bridge: Arc::new(OnceLock::new()),
     })
 }
 
 /// Test/custom constructor allowing a custom [`HolderEngine`] (e.g. custom root CA + DNS pin).
 #[must_use]
 pub fn holder_desk_with_engine(agents: AgentService, engine: HolderEngine) -> Arc<dyn AgentDesk> {
-    Arc::new(DesktopHolderDesk { agents, engine })
+    Arc::new(DesktopHolderDesk {
+        agents,
+        engine,
+        bridge: Arc::new(OnceLock::new()),
+    })
 }
 
 struct DesktopHolderDesk {
     agents: AgentService,
     engine: HolderEngine,
+    bridge: Arc<OnceLock<Bridge>>,
 }
 
 impl AgentDesk for DesktopHolderDesk {
@@ -65,10 +72,15 @@ impl AgentDesk for DesktopHolderDesk {
         encode_to_agent(&ToAgent::Stopped).unwrap_or_default()
     }
 
+    fn attach_bridge(&self, bridge: Bridge) {
+        let _ = self.bridge.set(bridge);
+    }
+
     fn serve(&self, link: AgentLink) -> Serving {
         let agents = self.agents.clone();
         let engine = self.engine.clone();
-        Box::pin(serve_agent_link(agents, engine, link))
+        let bridge = Arc::clone(&self.bridge);
+        Box::pin(serve_agent_link(agents, engine, bridge, link))
     }
 }
 
@@ -81,6 +93,7 @@ struct PendingStream {
 async fn serve_agent_link(
     agents: AgentService,
     engine: HolderEngine,
+    bridge: Arc<OnceLock<Bridge>>,
     mut link: AgentLink,
 ) -> Result<(), NotUnderstood> {
     let mut registry = PlaceholderRegistry::new();
@@ -245,9 +258,25 @@ async fn serve_agent_link(
                 streams.remove(&stream);
             }
             ToHolder::Credit { .. } => {}
-            ToHolder::Sign { id, .. }
-            | ToHolder::Mint { id, .. }
-            | ToHolder::BrowserFill { id, .. } => {
+            ToHolder::BrowserFill {
+                id,
+                run,
+                key,
+                target,
+            } => {
+                handle_browser_fill(
+                    &agents,
+                    bridge.get(),
+                    &link.agent,
+                    &link.outgoing,
+                    id,
+                    run,
+                    &key,
+                    &target,
+                )
+                .await;
+            }
+            ToHolder::Sign { id, .. } | ToHolder::Mint { id, .. } => {
                 send_msg(
                     &link.outgoing,
                     &ToAgent::Reset {
@@ -604,5 +633,218 @@ fn map_audit_result(result: &str) -> CallResult {
 async fn send_msg(tx: &tokio::sync::mpsc::Sender<Vec<u8>>, msg: &ToAgent) {
     if let Ok(encoded) = encode_to_agent(msg) {
         let _ = tx.send(encoded).await;
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn handle_browser_fill(
+    agents: &AgentService,
+    bridge: Option<&Bridge>,
+    agent: &AgentId,
+    outgoing: &tokio::sync::mpsc::Sender<Vec<u8>>,
+    id: u64,
+    run: RunId,
+    key: &SecretHandle,
+    target: &BrowserTarget,
+) {
+    let stream = id_to_stream(id);
+    let parsed = url::Url::parse(&target.origin).ok();
+    let Some((host, port)) = parsed.and_then(|u| {
+        let scheme = u.scheme();
+        let host = u.host_str()?.to_ascii_lowercase();
+        let secure =
+            scheme == "https" || (scheme == "http" && (host == "localhost" || host == "127.0.0.1"));
+        if !secure {
+            return None;
+        }
+        let port = u.port_or_known_default().unwrap_or(443);
+        Some((host, port))
+    }) else {
+        send_msg(
+            outgoing,
+            &ToAgent::Reset {
+                stream,
+                why: Refusal::ProtocolViolation {
+                    detail: "invalid or insecure browser fill origin".to_owned(),
+                },
+            },
+        )
+        .await;
+        return;
+    };
+
+    // Browser sign-in grants full session control, so require `ReadAndChange`
+    // (matching `oriel-extension`'s grant check).
+    let mut lease = match agents.authorize(
+        &agent.id,
+        run,
+        key.as_str(),
+        &host,
+        port,
+        Access::ReadAndChange,
+    ) {
+        Ok(lease) => lease,
+        Err(why) => {
+            let call = AgentCall {
+                machine_id: &agent.id,
+                handle: Some(key.as_str()),
+                method: "BROWSER_FILL",
+                host: &host,
+                path: "/agent/fill",
+                result: CallResult::Refused(why),
+                removed: 0,
+            };
+            agents.record(agent, &call);
+            send_msg(
+                outgoing,
+                &ToAgent::Reset {
+                    stream,
+                    why: map_refused(why, Some(&host)),
+                },
+            )
+            .await;
+            return;
+        }
+    };
+
+    let Some(bridge) = bridge else {
+        send_msg(
+            outgoing,
+            &ToAgent::Reset {
+                stream,
+                why: Refusal::Internal {
+                    detail: "browser bridge is not attached".to_owned(),
+                },
+            },
+        )
+        .await;
+        return;
+    };
+
+    let fields: Vec<FieldKind> = if target.fields.is_empty() {
+        vec![FieldKind::Username, FieldKind::Password]
+    } else {
+        target
+            .fields
+            .iter()
+            .filter_map(|f| match f.to_ascii_lowercase().as_str() {
+                "username" => Some(FieldKind::Username),
+                "password" => Some(FieldKind::Password),
+                "totp" => Some(FieldKind::Totp),
+                "api_key" => Some(FieldKind::ApiKey),
+                "custom_field" => Some(FieldKind::CustomField),
+                _ => None,
+            })
+            .collect()
+    };
+
+    let item_id = lease.login.facts.item_id.clone();
+    let outcome = tokio::select! {
+        biased;
+        () = lease.ended() => {
+            send_msg(
+                outgoing,
+                &ToAgent::Reset {
+                    stream,
+                    why: Refusal::HolderStopped,
+                },
+            )
+            .await;
+            return;
+        }
+        res = bridge.agent_fill(
+            &agent.id,
+            key.as_str(),
+            &item_id,
+            &target.origin,
+            &host,
+            fields,
+        ) => res,
+    };
+
+    match outcome {
+        Ok(AgentFillOutcome::Ok {
+            origin,
+            filled_field_kinds,
+            submitted,
+            ..
+        }) => {
+            let call = AgentCall {
+                machine_id: &agent.id,
+                handle: Some(key.as_str()),
+                method: "BROWSER_FILL",
+                host: &host,
+                path: "/agent/fill",
+                result: CallResult::Answered(200),
+                removed: 0,
+            };
+            agents.record(agent, &call);
+            let field_names = filled_field_kinds
+                .into_iter()
+                .map(|k| match k {
+                    FieldKind::Username => "username".to_owned(),
+                    FieldKind::Password => "password".to_owned(),
+                    FieldKind::Totp => "totp".to_owned(),
+                    FieldKind::ApiKey => "api_key".to_owned(),
+                    FieldKind::CustomField => "custom_field".to_owned(),
+                })
+                .collect();
+            send_msg(
+                outgoing,
+                &ToAgent::BrowserFilled {
+                    id,
+                    origin,
+                    fields: field_names,
+                    submitted,
+                },
+            )
+            .await;
+        }
+        Ok(AgentFillOutcome::Err { code }) => {
+            let why = match code {
+                AgentFillErrorCode::OriginMismatch => {
+                    Refusal::HostNotAllowed { host: host.clone() }
+                }
+                AgentFillErrorCode::VaultLocked => Refusal::HolderLocked,
+                AgentFillErrorCode::GrantExpired => Refusal::RunEnded,
+                AgentFillErrorCode::PolicyDenied => Refusal::DeniedByUser,
+                _ => Refusal::UpstreamFailed {
+                    detail: format!("browser fill failed: {code:?}"),
+                },
+            };
+            let call = AgentCall {
+                machine_id: &agent.id,
+                handle: Some(key.as_str()),
+                method: "BROWSER_FILL",
+                host: &host,
+                path: "/agent/fill",
+                result: CallResult::Blocked,
+                removed: 0,
+            };
+            agents.record(agent, &call);
+            send_msg(outgoing, &ToAgent::Reset { stream, why }).await;
+        }
+        Err(detail) => {
+            let call = AgentCall {
+                machine_id: &agent.id,
+                handle: Some(key.as_str()),
+                method: "BROWSER_FILL",
+                host: &host,
+                path: "/agent/fill",
+                result: CallResult::Failed,
+                removed: 0,
+            };
+            agents.record(agent, &call);
+            send_msg(
+                outgoing,
+                &ToAgent::Reset {
+                    stream,
+                    why: Refusal::UpstreamFailed {
+                        detail: detail.to_owned(),
+                    },
+                },
+            )
+            .await;
+        }
     }
 }

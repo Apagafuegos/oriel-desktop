@@ -6,9 +6,13 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
+use oriel_crypto::UserHybridKeypair;
+use oriel_domain::agent::{AGENT_GRANT_SIG_CONTEXT, AccessLevel, AgentGrant, AgentOp, SecretPlace};
 use oriel_endpoint::{EndpointError, Hello, Listener, Show, Stream, read_message};
-use oriel_ipc_proto::{BridgeIdentity, IpcMessage};
-use tokio::sync::{Notify, mpsc};
+use oriel_ipc_proto::{
+    AgentFillOutcome, BridgeIdentity, FieldKind, FillPolicy, IpcMessage, TargetTabSelector,
+};
+use tokio::sync::{Notify, mpsc, oneshot};
 use uuid::Uuid;
 
 use crate::agents::{AgentDesk, AgentId, SecurityEvent, Violation};
@@ -179,6 +183,8 @@ struct State {
     question: Option<Question>,
     /// When each browser has asked.
     asked: HashMap<String, VecDeque<Instant>>,
+    /// Single in-flight `agent/fill` request waiting for `AgentFillResult` from the browser.
+    agent_fill_waiter: Option<oneshot::Sender<AgentFillOutcome>>,
 }
 
 pub(crate) struct Hub {
@@ -239,6 +245,13 @@ impl Hub {
             role,
             violation,
         });
+    }
+
+    /// Deliver an `AgentFillResult` sent back by a connected browser extension.
+    pub fn deliver_agent_fill(&self, outcome: AgentFillOutcome) {
+        if let Some(tx) = self.state().agent_fill_waiter.take() {
+            let _ = tx.send(outcome);
+        }
     }
 
     /// `None` while another connection has the one try of the pairing.
@@ -589,6 +602,7 @@ impl Bridge {
                 round: 0,
                 question: None,
                 asked: HashMap::new(),
+                agent_fill_waiter: None,
             }),
             desk,
             agents,
@@ -773,6 +787,88 @@ impl Bridge {
         };
         state.send(connection, request);
         Some(name)
+    }
+
+    /// Ask the connected paired browser to fill a login for an approved agent,
+    /// signing a single-use, 60-second, `ReadWrite` v2 `AgentGrant` with this
+    /// bridge's paired `HybridSigningKey` so the extension can verify it.
+    pub async fn agent_fill(
+        &self,
+        machine_id: &str,
+        pk_ref: &str,
+        item_id: &str,
+        origin: &str,
+        host: &str,
+        fields: Vec<FieldKind>,
+    ) -> Result<AgentFillOutcome, &'static str> {
+        let rx = {
+            let mut state = self.0.state();
+            if state.agent_fill_waiter.is_some() {
+                return Err("another browser fill is already in progress");
+            }
+            let Some((connection, _)) = state.connected(PeerRole::Browser).first().copied() else {
+                return Err("no paired browser is connected");
+            };
+            let identity = state
+                .pairings
+                .identity()
+                .map_err(|_| "bridge identity unavailable")?;
+            let keypair = UserHybridKeypair::from_seed_bytes(identity.to_seed_bytes().expose())
+                .map_err(|_| "bridge signing key unavailable")?;
+
+            let issued_at = u64::try_from(now()).unwrap_or_default();
+            let expires_at = issued_at.saturating_add(u64::try_from(OPEN_FOR).unwrap_or(60));
+            let grant = AgentGrant {
+                grant_id: Uuid::new_v4().to_string(),
+                principal_id: machine_id.to_owned(),
+                item_ids: vec![item_id.to_owned()],
+                tags: Vec::new(),
+                allowed_hosts: vec![host.to_ascii_lowercase()],
+                allowed_ops: vec![AgentOp::BrowserFill],
+                issued_at_unix: issued_at,
+                expires_at_unix: expires_at,
+                max_uses: Some(1),
+                require_user_presence: true,
+                access_level: AccessLevel::ReadWrite,
+                secret_place: SecretPlace::Bearer,
+            };
+            let grant_cbor = grant
+                .canonical_bytes()
+                .map_err(|_| "failed to encode agent grant")?;
+            let grant_signature = keypair
+                .signing()
+                .sign(AGENT_GRANT_SIG_CONTEXT, &grant_cbor)
+                .map_err(|_| "failed to sign agent grant")?
+                .to_bytes()
+                .to_vec();
+
+            let (tx, rx) = oneshot::channel();
+            state.agent_fill_waiter = Some(tx);
+            state.active(connection);
+            state.send(
+                connection,
+                IpcMessage::AgentFillRequest {
+                    request_id: Uuid::new_v4().to_string(),
+                    pk_ref: pk_ref.to_owned(),
+                    item_id: item_id.to_owned(),
+                    fields,
+                    target_tab_selector: TargetTabSelector::Origin(origin.to_owned()),
+                    policy: FillPolicy::FillAndSubmit,
+                    grant_cbor,
+                    grant_signature,
+                },
+            );
+            rx
+        };
+
+        match tokio::time::timeout(Duration::from_secs(30), rx).await {
+            Ok(Ok(outcome)) => Ok(outcome),
+            Ok(Err(_)) => Err("browser disconnected before replying"),
+            Err(_) => {
+                self.0.state().agent_fill_waiter = None;
+                Err("browser fill timed out")
+            }
+        }
     }
 
     /// Ends everything that agents are doing. They stay paired, and may connect again.

@@ -218,8 +218,7 @@ async fn serve_browser(
                     hub.unlock(id, request_id, response_key);
                 }
                 IpcMessage::LockBroadcast { .. } => hub.locked_by(id),
-                // Agents cannot ask this app to fill anything yet, so nobody waits for it.
-                IpcMessage::AgentFillResult(_) => {}
+                IpcMessage::AgentFillResult(outcome) => hub.deliver_agent_fill(outcome),
                 _ => return None,
             },
         }
