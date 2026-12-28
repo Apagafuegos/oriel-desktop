@@ -14,11 +14,12 @@ use tokio::sync::Mutex;
 
 use crate::account::{Account, Accounts};
 use crate::agents::AgentService;
+use crate::agents::relay::Relay;
 use crate::biometrics::Shortcut;
 use crate::bridge::Events;
 use crate::browsers;
 use crate::files::Files;
-use crate::net::{Net, NetError};
+use crate::net::Net;
 use crate::preferences::{self, Preferences};
 use crate::proof::Prover;
 use crate::tokens::TokenStore;
@@ -115,7 +116,7 @@ pub struct Service {
     files: Files,
     vault: Arc<Vault>,
     tokens: Arc<TokenStore>,
-    accounts: Mutex<Accounts>,
+    accounts: Arc<Mutex<Accounts>>,
     biometrics: Arc<dyn BiometricVault>,
     /// The system shows one question at a time.
     asking: Mutex<()>,
@@ -128,6 +129,8 @@ pub struct Service {
     agents: AgentService,
     /// Makes the requests of the agents. `None` if this app does nothing for them.
     desk: Option<Arc<dyn AgentDesk>>,
+    /// Brings them here from elsewhere. `None` if none could come.
+    relay: Option<Arc<Relay>>,
 }
 
 impl Service {
@@ -144,12 +147,13 @@ impl Service {
         Ok(Self {
             agents,
             desk: None,
-            accounts: Mutex::new(Accounts::new(
+            relay: None,
+            accounts: Arc::new(Mutex::new(Accounts::new(
                 files.clone(),
                 vault.clone(),
                 tokens.clone(),
                 biometrics.clone(),
-            )),
+            ))),
             biometrics,
             asking: Mutex::new(()),
             files,
@@ -185,6 +189,16 @@ impl Service {
         );
         if let Some(desk) = &desk {
             desk.attach_bridge(bridge.clone());
+            let relay = Arc::new(Relay::new(
+                self.files.clone(),
+                self.tokens.clone(),
+                self.accounts.clone(),
+                self.agents.clone(),
+                self.events.clone(),
+                bridge.clone(),
+            ));
+            tokio::spawn(relay.clone().hold());
+            self.relay = Some(relay);
         }
         // Whatever has locked the vault, the browsers hear of it.
         let (theirs, mut heard) = (bridge.clone(), events.stream());
@@ -257,16 +271,14 @@ impl Service {
         net: &Net,
         request: &ApiRequest,
     ) -> Result<(u16, String), ServiceError> {
-        let token = self.tokens.access(user_id, net, None).await?;
-        let answer = match net.carry(request, &token).await {
-            Ok((401, _)) => {
-                let renewed = self.tokens.access(user_id, net, Some(&token)).await?;
-                net.carry(request, &renewed).await
-            }
-            answer => answer,
-        };
-        self.set_online(!matches!(answer, Err(NetError::Offline)));
-        Ok(answer?)
+        let key = self.tokens.key(user_id).await?;
+        let answer = self.tokens.carry(user_id, &key, net, request).await;
+        match answer {
+            Ok(_) | Err(ServiceError::Server) => self.set_online(true),
+            Err(ServiceError::Offline) => self.set_online(false),
+            Err(_) => {}
+        }
+        answer
     }
 
     /// Sends what was changed here, then brings what was changed elsewhere.
@@ -297,10 +309,7 @@ impl Service {
         match result {
             Err(ServiceError::Offline) => self.set_online(false),
             Err(ServiceError::SignedOut) => {
-                let forgotten = self.agents.forget();
-                self.accounts.lock().await.forget().await?;
-                forgotten?;
-                self.events.emit(Event::SignedOut);
+                signed_out(&self.agents, &self.accounts, &self.events).await?;
             }
             _ => {}
         }
@@ -312,6 +321,19 @@ impl Service {
         self.events.emit(Event::VaultChanged);
         tokio::spawn(async move { self.sync().await });
     }
+}
+
+/// The server says that the user has signed this device out. Nothing of the account stays open.
+pub(crate) async fn signed_out(
+    agents: &AgentService,
+    accounts: &Mutex<Accounts>,
+    events: &Events<Event>,
+) -> Result<(), ServiceError> {
+    let forgotten = agents.forget();
+    accounts.lock().await.forget().await?;
+    forgotten?;
+    events.emit(Event::SignedOut);
+    Ok(())
 }
 
 /// The computer is about to shut down, or the user signs out of it.

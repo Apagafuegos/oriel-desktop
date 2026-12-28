@@ -35,6 +35,7 @@ zeroize.workspace = true
 
 [dev-dependencies]
 tokio = { workspace = true, features = ["test-util"] }
+tokio-tungstenite = { workspace = true, features = ["connect"] }
 serde_json.workspace = true
 
 [lints]

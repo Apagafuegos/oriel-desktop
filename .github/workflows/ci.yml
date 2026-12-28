@@ -44,7 +44,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: Apagafuegos/oriel-server
-          ref: 8b62d31abbe9b10ba603060031bf8e79716c4d89
+          ref: 3ddf2c295455b5e1c9a7ca95002e4a9d3bec686a
           path: server
       - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # v1
         with:
