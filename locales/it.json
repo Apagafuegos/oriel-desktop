@@ -194,7 +194,7 @@
   "organize.deleteFolder": "Eliminare la cartella «{name}»? I suoi elementi restano nella cassaforte.",
   "organize.deleteTag": "Eliminare l’etichetta «{name}»? I suoi elementi restano nella cassaforte.",
   "organize.merge": "Unisci",
-  "organize.mergeInto": "«{name}» esiste già. Unire?",
+  "organize.mergeInto": "Unire «{from}» a «{name}»?",
   "organize.newFolder": "Nuova cartella",
   "organize.rename": "Rinomina",
   "organize.title": "Cartelle ed etichette",

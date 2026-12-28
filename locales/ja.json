@@ -194,7 +194,7 @@
   "organize.deleteFolder": "フォルダー「{name}」を削除しますか？中のアイテムは保管庫に残ります。",
   "organize.deleteTag": "タグ「{name}」を削除しますか？付いているアイテムは保管庫に残ります。",
   "organize.merge": "統合",
-  "organize.mergeInto": "「{name}」はすでにあります。統合しますか？",
+  "organize.mergeInto": "「{from}」を「{name}」に統合しますか？",
   "organize.newFolder": "新しいフォルダー",
   "organize.rename": "名前を変更",
   "organize.title": "フォルダーとタグ",

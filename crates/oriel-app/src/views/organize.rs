@@ -14,7 +14,7 @@ use oriel_ui::{
 
 use super::nav::{FOLDER, Place, TAG};
 use crate::Services;
-use crate::texts::{Message, Text, error_text, m, named, t};
+use crate::texts::{Message, Text, error_text, m, merging, named, t};
 
 const WIDTH: f32 = 560.0;
 
@@ -218,8 +218,15 @@ impl Organizer {
     }
 
     fn renaming(&self, target: &Target, field: &Entity<InputState>, cx: &mut Context<Self>) -> Div {
-        let color = palette(cx).text_muted;
         let twin = self.twin(target, &field.read(cx).value());
+        let from = match target {
+            Target::Folder(id) => {
+                let mut folders = self.index.folders.iter();
+                folders.find(|it| it.id == *id).map(|it| it.name.as_str())
+            }
+            Target::Tag(tag) => Some(tag.as_str()),
+        };
+        let from = from.unwrap_or_default();
         let label = if twin.is_some() {
             t(Text::OrganizeMerge)
         } else {
@@ -252,9 +259,8 @@ impl Organizer {
                 div()
                     .id("twin")
                     .role(Role::Status)
-                    .typeset(&typography::CAPTION)
-                    .text_color(color)
-                    .child(named(Text::OrganizeMergeInto, &name))
+                    .typeset(&typography::BODY)
+                    .child(merging(from, &name))
             }))
     }
 

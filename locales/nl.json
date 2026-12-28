@@ -194,7 +194,7 @@
   "organize.deleteFolder": "Map “{name}” verwijderen? De items blijven in je kluis.",
   "organize.deleteTag": "Tag “{name}” verwijderen? De items blijven in je kluis.",
   "organize.merge": "Samenvoegen",
-  "organize.mergeInto": "“{name}” bestaat al. Samenvoegen?",
+  "organize.mergeInto": "“{from}” samenvoegen met “{name}”?",
   "organize.newFolder": "Nieuwe map",
   "organize.rename": "Naam wijzigen",
   "organize.title": "Mappen en tags",

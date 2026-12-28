@@ -194,7 +194,7 @@
   "organize.deleteFolder": "Удалить папку «{name}»? Её элементы останутся в хранилище.",
   "organize.deleteTag": "Удалить тег «{name}»? Его элементы останутся в хранилище.",
   "organize.merge": "Объединить",
-  "organize.mergeInto": "«{name}» уже существует. Объединить?",
+  "organize.mergeInto": "Объединить «{from}» с «{name}»?",
   "organize.newFolder": "Новая папка",
   "organize.rename": "Переименовать",
   "organize.title": "Папки и теги",

@@ -267,6 +267,19 @@ pub fn named(text: Text, name: &str) -> SharedString {
     t(text).replace("{name}", name).into()
 }
 
+/// The question before two of them become one.
+pub fn merging(from: &str, name: &str) -> SharedString {
+    // One of the names could have the other place in it.
+    let text = t(Text::OrganizeMergeInto);
+    let parts = text.split('{').map(|part| {
+        let known = [("from}", from), ("name}", name)];
+        let mut known = known.into_iter();
+        let known = known.find_map(|it| Some(format!("{}{}", it.1, part.strip_prefix(it.0)?)));
+        known.unwrap_or_else(|| part.to_owned())
+    });
+    parts.collect::<String>().into()
+}
+
 /// A day as people write it, from seconds since 1970.
 pub fn date(seconds: i64) -> String {
     date_in(texts().0, seconds)
@@ -389,6 +402,13 @@ mod tests {
         assert_eq!(date_in(Locale::Ja, 951_782_400), "2000/02/29");
         assert_eq!(date_in(Locale::De, 1_798_243_200), "26.12.2026");
         assert_eq!(date_in(Locale::En, 1_798_243_200), "26 Dec 2026");
+    }
+
+    #[test]
+    fn a_name_is_not_read_as_a_text() {
+        let text = super::merging("{name}", "{from}").to_string();
+        assert!(text.contains("{name}") && text.contains("{from}"));
+        assert!(text.find("{name}") < text.find("{from}"), "{text}");
     }
 
     #[test]

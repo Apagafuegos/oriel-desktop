@@ -35,7 +35,8 @@ impl EventEmitter<PickedEvent> for Picked {}
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Share {
     All,
-    Some,
+    /// So many of so many.
+    Some(usize, usize),
     None,
 }
 
@@ -44,24 +45,23 @@ impl Share {
         items: impl IntoIterator<Item = &'a ItemSummary>,
         has: impl Fn(&ItemSummary) -> bool,
     ) -> Self {
-        let (mut some, mut all) = (false, true);
+        let (mut some, mut all) = (0, 0);
         for item in items {
-            let has = has(item);
-            some |= has;
-            all &= has;
+            some += usize::from(has(item));
+            all += 1;
         }
-        match (some, all) {
-            (true, true) => Self::All,
-            (true, false) => Self::Some,
-            (false, _) => Self::None,
+        match some {
+            0 => Self::None,
+            _ if some == all => Self::All,
+            _ => Self::Some(some, all),
         }
     }
 
     /// What the next click wants. After a round, everything is as it was.
     const fn next(self, wanted: Option<bool>) -> Option<bool> {
         match (self, wanted) {
-            (Self::Some | Self::None, None) => Some(true),
-            (Self::Some, Some(true)) | (Self::All, None) => Some(false),
+            (Self::Some(..) | Self::None, None) => Some(true),
+            (Self::Some(..), Some(true)) | (Self::All, None) => Some(false),
             _ => None,
         }
     }
@@ -71,7 +71,7 @@ impl Share {
             (Some(true), _) => Mark::Added,
             (Some(false), _) => Mark::Removed,
             (None, Self::All) => Mark::All,
-            (None, Self::Some) => Mark::Some,
+            (None, Self::Some(some, all)) => Mark::Some(some, all),
             (None, Self::None) => Mark::None,
         }
     }
@@ -300,11 +300,6 @@ impl Picked {
         }
         let mark = |folder: &Folder| {
             let has = |item: &ItemSummary| match folder {
-                Folder::Known(None) => {
-                    // As its page has it, where a folder that is gone does not show.
-                    let mut folders = self.index.folders.iter();
-                    !folders.any(|it| Some(&it.id) == item.folder_id.as_ref())
-                }
                 Folder::Known(id) => item.folder_id == *id,
                 Folder::New(_) => false,
             };
@@ -422,7 +417,8 @@ impl Picked {
 
     /// What the user is about to throw away, which may not be in the list just now.
     fn names(&self) -> SharedString {
-        let names: Vec<_> = self.items.iter().map(|it| it.name.as_str()).collect();
+        let mut names: Vec<_> = self.items.iter().map(|it| it.name.as_str()).collect();
+        names.sort_by_cached_key(|it| it.to_lowercase());
         let shown = names.len().min(MOST_NAMES);
         let more = names.len() - shown;
         let text = names[..shown].join(", ");
@@ -582,7 +578,10 @@ mod tests {
         for (share, round) in [
             (Share::All, vec![Mark::Removed, Mark::All]),
             (Share::None, vec![Mark::Added, Mark::None]),
-            (Share::Some, vec![Mark::Added, Mark::Removed, Mark::Some]),
+            (
+                Share::Some(2, 3),
+                vec![Mark::Added, Mark::Removed, Mark::Some(2, 3)],
+            ),
         ] {
             let mut wanted = None;
             for expected in round {

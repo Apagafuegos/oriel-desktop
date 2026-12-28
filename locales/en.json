@@ -194,7 +194,7 @@
   "organize.deleteFolder": "Delete the folder “{name}”? Its items stay in your vault.",
   "organize.deleteTag": "Delete the tag “{name}”? Its items stay in your vault.",
   "organize.merge": "Merge",
-  "organize.mergeInto": "“{name}” already exists. Merge them?",
+  "organize.mergeInto": "Merge “{from}” into “{name}”?",
   "organize.newFolder": "New folder",
   "organize.rename": "Rename",
   "organize.title": "Folders and tags",

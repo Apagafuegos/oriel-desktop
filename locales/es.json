@@ -194,7 +194,7 @@
   "organize.deleteFolder": "¿Eliminar la carpeta «{name}»? Sus elementos siguen en tu bóveda.",
   "organize.deleteTag": "¿Eliminar la etiqueta «{name}»? Sus elementos siguen en tu bóveda.",
   "organize.merge": "Combinar",
-  "organize.mergeInto": "«{name}» ya existe. ¿Combinar?",
+  "organize.mergeInto": "¿Combinar «{from}» con «{name}»?",
   "organize.newFolder": "Carpeta nueva",
   "organize.rename": "Cambiar nombre",
   "organize.title": "Carpetas y etiquetas",

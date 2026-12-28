@@ -194,7 +194,7 @@
   "organize.deleteFolder": "Supprimer le dossier « {name} » ? Ses éléments restent dans votre coffre.",
   "organize.deleteTag": "Supprimer l’étiquette « {name} » ? Ses éléments restent dans votre coffre.",
   "organize.merge": "Fusionner",
-  "organize.mergeInto": "« {name} » existe déjà. Fusionner ?",
+  "organize.mergeInto": "Fusionner « {from} » avec « {name} » ?",
   "organize.newFolder": "Nouveau dossier",
   "organize.rename": "Renommer",
   "organize.title": "Dossiers et étiquettes",

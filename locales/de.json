@@ -194,7 +194,7 @@
   "organize.deleteFolder": "Ordner „{name}“ löschen? Seine Einträge bleiben im Tresor.",
   "organize.deleteTag": "Tag „{name}“ löschen? Seine Einträge bleiben im Tresor.",
   "organize.merge": "Zusammenführen",
-  "organize.mergeInto": "„{name}“ gibt es schon. Zusammenführen?",
+  "organize.mergeInto": "„{from}“ mit „{name}“ zusammenführen?",
   "organize.newFolder": "Neuer Ordner",
   "organize.rename": "Umbenennen",
   "organize.title": "Ordner und Tags",
