@@ -35,6 +35,9 @@ jobs:
     name: Packages
     needs: tag
     uses: ./.github/workflows/package.yml
+    secrets:
+      ORIEL_WINDOWS_KEY: ${{ secrets.ORIEL_WINDOWS_KEY }}
+      ORIEL_WINDOWS_PASSWORD: ${{ secrets.ORIEL_WINDOWS_PASSWORD }}
 
   publish:
     name: Publish

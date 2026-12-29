@@ -703,3 +703,205 @@ impl UserCheck for WindowsHello {
         }
     }
 }
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod tests {
+    use std::sync::Mutex;
+
+    use windows::Win32::System::Com::CoTaskMemFree;
+
+    use super::*;
+    use crate::passkeys::RequestId;
+
+    const HASH: [u8; 32] = [9; 32];
+
+    #[derive(Default)]
+    struct Desk {
+        created: Mutex<Option<NewPasskey>>,
+        signed: Mutex<Option<PasskeySignIn>>,
+    }
+    impl PasskeyDesk for Desk {
+        fn create(
+            &self,
+            _: RequestId,
+            wanted: NewPasskey,
+            _: Arc<dyn UserCheck>,
+        ) -> Result<Vec<u8>, Refusal> {
+            *self.created.lock().unwrap() = Some(wanted);
+            // Somebody was there, and there is no new key in it.
+            Ok([vec![5; 32], vec![0x05, 0, 0, 0, 0]].concat())
+        }
+        fn sign_in(
+            &self,
+            _: RequestId,
+            wanted: PasskeySignIn,
+            _: Arc<dyn UserCheck>,
+        ) -> Result<Signed, Refusal> {
+            *self.signed.lock().unwrap() = Some(wanted);
+            Ok(Signed {
+                passkey_id: vec![0xa1; 32],
+                user_id: vec![0xa2; 16],
+                authenticator_data: [vec![5; 32], vec![0x05, 0, 0, 0, 0]].concat(),
+                signature: vec![0xa3; 70],
+            })
+        }
+        fn cancel(&self, _: RequestId) {}
+        fn is_locked(&self) -> bool {
+            true
+        }
+    }
+
+    /// The pieces of CBOR that these requests need.
+    fn text(it: &str) -> Vec<u8> {
+        [&[0x60 + u8::try_from(it.len()).unwrap()], it.as_bytes()].concat()
+    }
+    fn bytes(it: &[u8]) -> Vec<u8> {
+        [&[0x58, u8::try_from(it.len()).unwrap()], it].concat()
+    }
+    fn map(pairs: &[(Vec<u8>, Vec<u8>)]) -> Vec<u8> {
+        let mut all = vec![0xa0 + u8::try_from(pairs.len()).unwrap()];
+        for (key, value) in pairs {
+            all.extend_from_slice(key);
+            all.extend_from_slice(value);
+        }
+        all
+    }
+    fn passkey(id: &[u8]) -> Vec<u8> {
+        let of = map(&[(text("id"), bytes(id)), (text("type"), text("public-key"))]);
+        [vec![0x81], of].concat()
+    }
+
+    fn try_with(request: Vec<u8>) -> Option<(Arc<Desk>, Authenticator, Genuine)> {
+        // Older versions of Windows cannot read these.
+        let api = api()?;
+        let desk = Arc::new(Desk::default());
+        let ours = Authenticator {
+            api,
+            desk: desk.clone(),
+        };
+        let genuine = Genuine {
+            transaction: GUID::from_u128(1),
+            window: 0,
+            request,
+        };
+        Some((desk, ours, genuine))
+    }
+    fn taken((len, data): (u32, *mut u8)) -> Vec<u8> {
+        // SAFETY: Windows has made it with its length, and nobody else frees it.
+        unsafe {
+            let all = super::bytes(data, len);
+            CoTaskMemFree(Some(data.cast()));
+            all
+        }
+    }
+    fn has(all: &[u8], part: &[u8]) -> bool {
+        all.windows(part.len()).any(|it| it == part)
+    }
+
+    #[test]
+    fn a_new_passkey_comes_and_goes_as_windows_writes_it() {
+        let site = map(&[
+            (text("id"), text("example.com")),
+            (text("name"), text("Example")),
+        ]);
+        let user = map(&[
+            (text("id"), bytes(&[2; 24])),
+            (text("name"), text("jane")),
+            (text("displayName"), text("Jane")),
+        ]);
+        let key = map(&[
+            (text("alg"), vec![0x26]),
+            (text("type"), text("public-key")),
+        ]);
+        let request = map(&[
+            (vec![1], bytes(&HASH)),
+            (vec![2], site),
+            (vec![3], user),
+            (vec![4], [vec![0x81], key].concat()),
+            (vec![5], passkey(&[4; 32])),
+            (
+                vec![7],
+                map(&[(text("rk"), vec![0xf5]), (text("uv"), vec![0xf5])]),
+            ),
+        ]);
+        let Some((desk, ours, genuine)) = try_with(request) else {
+            return;
+        };
+        let answer = taken(ours.create(&genuine).unwrap());
+        let wanted = desk.created.lock().unwrap().clone().unwrap();
+        let expected = NewPasskey {
+            site: "example.com".to_owned(),
+            site_name: Some("Example".to_owned()),
+            user_id: vec![2; 24],
+            user_name: Some("jane".to_owned()),
+            user_display_name: Some("Jane".to_owned()),
+            algorithms: vec![-7],
+            known: vec![vec![4; 32]],
+            client_data_hash: HASH,
+            needs_verification: true,
+        };
+        assert_eq!(wanted, expected);
+        assert!(has(&answer, &text("none")) && has(&answer, &[5; 32]));
+    }
+
+    #[test]
+    fn a_sign_in_comes_and_goes_as_windows_writes_it() {
+        let request = |options: Vec<u8>| {
+            map(&[
+                (vec![1], text("example.com")),
+                (vec![2], bytes(&HASH)),
+                (vec![3], passkey(&[4; 32])),
+                (vec![5], options),
+            ])
+        };
+        let Some((desk, ours, genuine)) = try_with(request(map(&[(text("uv"), vec![0xf5])])))
+        else {
+            return;
+        };
+        let answer = taken(ours.sign_in(&genuine).unwrap());
+        let wanted = desk.signed.lock().unwrap().clone().unwrap();
+        let expected = PasskeySignIn {
+            site: "example.com".to_owned(),
+            allowed: vec![vec![4; 32]],
+            client_data_hash: HASH,
+            needs_verification: true,
+        };
+        assert_eq!(wanted, expected);
+        for part in [vec![0xa1; 32], vec![0xa2; 16], vec![0xa3; 70], vec![5; 32]] {
+            assert!(has(&answer, &part), "{answer:02x?}");
+        }
+
+        // Nobody would see that anybody asks.
+        let quiet = request(map(&[(text("up"), vec![0xf4])]));
+        let (desk, ours, genuine) = try_with(quiet).unwrap();
+        assert_eq!(ours.sign_in(&genuine).unwrap_err(), NTE_NOT_SUPPORTED);
+        assert!(desk.signed.lock().unwrap().is_none());
+    }
+
+    #[test]
+    fn nonsense_is_no_request() {
+        let Some((_, ours, genuine)) = try_with(vec![0xff; 20]) else {
+            return;
+        };
+        assert!(ours.create(&genuine).is_err());
+        assert!(ours.sign_in(&genuine).is_err());
+    }
+
+    #[test]
+    fn only_the_right_key_signs() {
+        // From openssl: RSA with 2048 bits, PSS with SHA-256 and a salt of 32 bytes, over `passkey`.
+        let key = include_bytes!("fixtures/rsa.pub");
+        let signature = include_bytes!("fixtures/rsa.sig");
+        assert!(is_signed(key, b"passkey", signature));
+        assert!(!is_signed(key, b"passkeys", signature));
+        assert!(!is_signed(key, b"passkey", &[1; 256]));
+        assert!(!is_signed(key, b"passkey", &[]));
+        assert!(!is_signed(&[], b"passkey", signature));
+        // The same with P-256.
+        let key = include_bytes!("fixtures/p256.pub");
+        let signature = include_bytes!("fixtures/p256.sig");
+        assert!(is_signed(key, b"passkey", signature));
+        assert!(!is_signed(key, b"passkeys", signature));
+    }
+}

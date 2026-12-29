@@ -16,6 +16,16 @@ The browser needs the [Oriel extension](https://github.com/Apagafuegos/oriel-ext
 
 From then on, the desktop app unlocks and locks the browser, and “Open and fill” opens the website of a login with the form already filled in. Browsers from Snap or Flatpak are kept apart from other programs, so use the ones from the website of the browser.
 
+## Passkeys in Windows
+
+Windows 11 can offer Oriel wherever a site or an app asks for a passkey, in every browser.
+
+1. In the installer, leave “Use Oriel for passkeys in Windows” ticked. An administrator has to allow it once, because Windows then trusts the certificate that Oriel is signed with.
+2. In Oriel, open Settings and choose “Turn on” under “Passkeys in Windows”.
+3. In the settings of Windows that open, turn on Oriel.
+
+From then on, Windows can see the site and the user name of each passkey, also while the vault is locked. The passkeys themselves stay in the vault. This needs Windows 11 with the updates since November 2025.
+
 ## Import passwords
 
 1. Export your passwords in the other password manager: JSON or CSV from Bitwarden, CSV from Chrome, Edge, Firefox, Safari, 1Password, LastPass, Proton Pass or KeePassXC. Bitwarden can protect the file with a password.
@@ -68,6 +78,8 @@ scripts/package.sh
 
 This puts the package for the system it runs on into `dist`. A tag such as `v0.1.0` builds all of them and publishes a release.
 
+The package that Windows needs for passkeys is signed with a key of our own, whose certificate is `packaging/windows/oriel.cer`. Only a release has that key. Everything else is signed with one that is thrown away, so do not install it over a release.
+
 ## Shortcuts
 
 | Keys (⌘ on macOS) | What they do |
@@ -90,7 +102,7 @@ This puts the package for the system it runs on into `dist`. A tag such as `v0.1
 | `oriel-bridge` | The other end of the extension: pairing, unlocking together, open and fill. Also pairs machines with agents, which can do none of that |
 | `oriel-nm-host` | The small program that browsers start, which passes messages between the extension and the app |
 | `oriel-endpoint` | The socket or pipe between that program and the app |
-| `oriel-platform` | What differs between the systems: clipboard, crash dumps, folders, fingerprint, the keys for quick search |
+| `oriel-platform` | What differs between the systems: clipboard, crash dumps, folders, fingerprint, the keys for quick search, passkeys for Windows |
 
 Cryptography and the encrypted store come from [oriel-core](https://github.com/Apagafuegos/oriel-core), the look from [oriel-design](https://github.com/Apagafuegos/oriel-design).
 

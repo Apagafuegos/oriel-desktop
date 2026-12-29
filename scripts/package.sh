@@ -70,8 +70,11 @@ macos() {
 }
 
 windows() {
+  pwsh -NoProfile -File packaging/windows/package.ps1 -Version "$version" \
+    -Programs target/release/oriel-desktop.exe -Output target/package
   PATH="$PATH:/c/Program Files (x86)/Inno Setup 6"
-  MSYS2_ARG_CONV_EXCL='*' iscc.exe /Qp "/DVersion=$version" 'packaging\windows\oriel.iss'
+  MSYS2_ARG_CONV_EXCL='*' iscc.exe /Qp "/DVersion=$version" \
+    "/DThumbprint=$(cat target/package/thumbprint.txt)" 'packaging\windows\oriel.iss'
 }
 
 case "$(uname -s)" in
