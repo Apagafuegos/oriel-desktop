@@ -8,6 +8,7 @@
 use std::collections::HashMap;
 use std::sync::{Arc, OnceLock};
 
+use base64::{Engine as _, engine::general_purpose::STANDARD};
 use oriel_agent_proto::{
     AGENT_PROTO_VERSION, BrowserTarget, GrantInfo, LoginName, MAX_DATA_CHUNK_BYTES, Refusal,
     RequestHead, RunId, ToAgent, ToHolder, decode_to_holder, encode_to_agent,
@@ -313,9 +314,9 @@ async fn handle_http_request(
     // then re-authorize that exact `(machine, run, handle, host, port, access)` via `AgentService`.
     let active = registry.active_for_run(&agent.id, run, now_unix);
     let matched = active.into_iter().find(|entry| {
-        head.headers
-            .iter()
-            .any(|(_, val)| val.contains(&entry.placeholder))
+        head.headers.iter().any(|(name, val)| {
+            header_matches_placeholder(name, val, &entry.placeholder, &entry.bound.place)
+        })
     });
 
     let Some(entry) = matched else {
@@ -523,7 +524,7 @@ fn issue_grants(
             login_name: g.login.facts.name.clone(),
             service_id: svc.map(|s| s.id.to_owned()).or(g.login.facts.service),
             hosts: g.hosts.clone(),
-            allowed_port: 443,
+            allowed_port: first_port,
             place: place.clone(),
             access_level: map_access_out(g.access),
             graphql_path: svc.and_then(|s| s.graphql_path).map(str::to_owned),
@@ -846,5 +847,104 @@ async fn handle_browser_fill(
             )
             .await;
         }
+    }
+}
+
+fn header_matches_placeholder(
+    header_name: &str,
+    header_value: &str,
+    placeholder: &str,
+    place: &SecretPlace,
+) -> bool {
+    match place {
+        SecretPlace::Bearer => {
+            header_name.eq_ignore_ascii_case("authorization")
+                && header_value
+                    .trim()
+                    .strip_prefix("Bearer ")
+                    .or_else(|| header_value.trim().strip_prefix("bearer "))
+                    .or_else(|| header_value.trim().strip_prefix("token "))
+                    .is_some_and(|tok| tok.trim() == placeholder)
+        }
+        SecretPlace::Basic => {
+            if !header_name.eq_ignore_ascii_case("authorization") {
+                return false;
+            }
+            let Some(b64) = header_value
+                .trim()
+                .strip_prefix("Basic ")
+                .or_else(|| header_value.trim().strip_prefix("basic "))
+            else {
+                return false;
+            };
+            let Ok(decoded) = STANDARD.decode(b64.trim()) else {
+                return false;
+            };
+            let Ok(text) = std::str::from_utf8(&decoded) else {
+                return false;
+            };
+            text.split_once(':')
+                .is_some_and(|(_, pass)| pass == placeholder)
+        }
+        SecretPlace::Header(bound_name) => {
+            header_name.eq_ignore_ascii_case(bound_name) && header_value.trim() == placeholder
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn matches_bearer_basic_and_custom_header_placeholders() {
+        let ph = "ghp_0123456789abcdef0123456789abcdef0000";
+
+        assert!(header_matches_placeholder(
+            "Authorization",
+            &format!("Bearer {ph}"),
+            ph,
+            &SecretPlace::Bearer
+        ));
+        assert!(header_matches_placeholder(
+            "authorization",
+            &format!("token {ph}"),
+            ph,
+            &SecretPlace::Bearer
+        ));
+        assert!(!header_matches_placeholder(
+            "X-Other",
+            &format!("Bearer {ph}"),
+            ph,
+            &SecretPlace::Bearer
+        ));
+
+        let basic = format!("Basic {}", STANDARD.encode(format!("git:{ph}")));
+        assert!(header_matches_placeholder(
+            "Authorization",
+            &basic,
+            ph,
+            &SecretPlace::Basic
+        ));
+        let wrong_basic = format!("Basic {}", STANDARD.encode(format!("{ph}:other")));
+        assert!(!header_matches_placeholder(
+            "Authorization",
+            &wrong_basic,
+            ph,
+            &SecretPlace::Basic
+        ));
+
+        assert!(header_matches_placeholder(
+            "x-api-key",
+            ph,
+            ph,
+            &SecretPlace::Header("x-api-key".to_owned())
+        ));
+        assert!(!header_matches_placeholder(
+            "x-wrong",
+            ph,
+            ph,
+            &SecretPlace::Header("x-api-key".to_owned())
+        ));
     }
 }
