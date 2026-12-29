@@ -68,7 +68,7 @@ fn has_package() -> bool {
 }
 
 fn check(result: HRESULT) -> Result<(), ProviderError> {
-    result.ok().map_err(|_| ProviderError)
+    result.ok().map_err(|it| ProviderError(it.code().0))
 }
 
 fn length(bytes: &[u8]) -> u32 {
@@ -212,10 +212,10 @@ impl PasskeyProvider for WindowsPasskeys {
             }
         };
         let thread = std::thread::Builder::new().name("oriel-passkeys".to_owned());
-        thread.spawn(serve).map_err(|_| ProviderError)?;
+        thread.spawn(serve).map_err(|_| ProviderError(0))?;
         match receiver.recv() {
             Ok(true) => Ok(()),
-            _ => Err(ProviderError),
+            _ => Err(ProviderError(0)),
         }
     }
 
@@ -290,7 +290,7 @@ impl PasskeyProvider for WindowsPasskeys {
                 }
             })
             .collect();
-        let count = u32::try_from(details.len()).map_err(|_| ProviderError)?;
+        let count = u32::try_from(details.len()).map_err(|_| ProviderError(0))?;
         // SAFETY: `details` has `count` parts, and what they point to outlives the call.
         check(unsafe { (self.0.add_credentials)(&raw const CLASS, count, details.as_ptr()) })
     }

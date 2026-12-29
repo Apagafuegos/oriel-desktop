@@ -116,9 +116,10 @@ pub enum ProviderState {
     On,
 }
 
+/// With the code of the system, or 0.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
-#[error("the system refused")]
-pub struct ProviderError;
+#[error("the system refused ({0:#010x})")]
+pub struct ProviderError(pub i32);
 
 /// The part of the system that offers places for passkeys.
 pub trait PasskeyProvider: Send + Sync {
@@ -143,16 +144,16 @@ impl PasskeyProvider for NoProvider {
         ProviderState::Unsupported
     }
     fn serve(&self, _: Arc<dyn PasskeyDesk>) -> Result<(), ProviderError> {
-        Err(ProviderError)
+        Err(ProviderError(0))
     }
     fn add(&self, _: &[u8; 16]) -> Result<(), ProviderError> {
-        Err(ProviderError)
+        Err(ProviderError(0))
     }
     fn remove(&self) -> Result<(), ProviderError> {
-        Err(ProviderError)
+        Err(ProviderError(0))
     }
     fn show(&self, _: &[ShownPasskey]) -> Result<(), ProviderError> {
-        Err(ProviderError)
+        Err(ProviderError(0))
     }
     fn open_settings(&self) {}
 }

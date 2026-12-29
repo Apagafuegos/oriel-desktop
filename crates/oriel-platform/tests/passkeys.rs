@@ -48,8 +48,7 @@ fn windows_takes_oriel_and_its_passkeys() {
     assert_ne!(provider.state(), ProviderState::Unsupported);
     let _ = provider.remove();
     assert_eq!(provider.state(), ProviderState::Unknown);
-    provider.add(&[7; 16]).unwrap();
-    println!("added: {:?}", provider.state());
+    provider.add(&[7; 16]).unwrap_or_else(|it| panic!("{it}"));
     // Only the user can say more.
     assert_eq!(provider.state(), ProviderState::Off);
     let passkey = ShownPasskey {
