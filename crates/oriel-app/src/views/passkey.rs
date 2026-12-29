@@ -4,18 +4,21 @@ use oriel_services::requests::{AnswerPasskey, RefusePasskey};
 use oriel_services::{PasskeyAsk, PasskeyChoice, Secret, ServiceError};
 use oriel_ui::gpui::prelude::*;
 use oriel_ui::gpui::{
-    Context, Entity, EventEmitter, FocusHandle, KeyDownEvent, Role, SharedString, Subscription,
-    Window, div,
+    AnyElement, Context, Entity, EventEmitter, FocusHandle, KeyDownEvent, Role, SharedString,
+    Subscription, Toggled, Window, div,
 };
 use oriel_ui::keymap::GoBack;
 use oriel_ui::{
-    Button, ButtonKind, Choices, InputEvent, InputState, Px, TextField, Typeset, icon,
-    masked_input, motion, notice, palette, radius, space, typography, u,
+    Button, ButtonKind, InputEvent, InputState, Look, Px, TextField, Typeset, focus_ring, icon,
+    masked_input, motion, notice, palette, radius, space, tile, typography, u,
 };
 
 use super::eye;
+use super::look::tile_for;
 use crate::Services;
 use crate::texts::{Message, Text, error_text, m, passkey_title, t};
+
+const TILE: Px = Px(32.0);
 
 /// The user has answered.
 pub struct Decided;
@@ -148,37 +151,124 @@ impl PasskeyPrompt {
         cx.emit(Decided);
     }
 
-    fn label(&self, choice: &PasskeyChoice) -> SharedString {
-        if self.ask.is_new && choice.item_id.is_none() {
-            return t(Text::PasskeysNew);
-        }
-        match &choice.user_name {
-            Some(user) if *user != choice.name => format!("{} · {user}", choice.name).into(),
-            _ => choice.name.clone().into(),
-        }
+    fn is_new_login(&self, choice: &PasskeyChoice) -> bool {
+        self.ask.is_new && choice.item_id.is_none()
     }
 
-    fn choices(&self, cx: &Context<Self>) -> Choices {
-        let this = cx.entity().downgrade();
-        let label = if self.ask.is_new {
+    /// The name of the login, and whose it is.
+    fn names(&self, choice: &PasskeyChoice) -> (SharedString, Option<SharedString>) {
+        if self.is_new_login(choice) {
+            return (t(Text::PasskeysNew), None);
+        }
+        let user = choice.user_name.clone().filter(|it| *it != choice.name);
+        (choice.name.clone().into(), user.map(SharedString::from))
+    }
+
+    fn row(&self, at: usize, choice: &PasskeyChoice, cx: &Context<Self>) -> AnyElement {
+        let it = palette(cx);
+        let (name, user) = self.names(choice);
+        // One alone is nothing to choose.
+        let is_choice = self.ask.choices.len() > 1;
+        let is_chosen = is_choice && at == self.choice;
+        let says = user
+            .as_ref()
+            .map_or_else(|| name.clone(), |user| format!("{name}, {user}").into());
+        let image = if self.is_new_login(choice) {
+            tile(Look::Icon("action.add"), TILE, cx)
+        } else {
+            tile_for(&choice.name, std::slice::from_ref(&self.ask.site), TILE, cx)
+        };
+        let row = div()
+            .id(("passkey-choice", at))
+            .flex()
+            .flex_none()
+            .items_center()
+            .gap(u(space::X3))
+            .px(u(space::X3))
+            .py(u(space::X2))
+            .rounded(u(radius::MD))
+            .border_1()
+            .child(image)
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .flex_1()
+                    .min_w_0()
+                    .child(
+                        div()
+                            .typeset(&typography::BODY_STRONG)
+                            .truncate()
+                            .child(name),
+                    )
+                    .children(user.map(|user| {
+                        div()
+                            .typeset(&typography::CAPTION)
+                            .text_color(it.text_muted)
+                            .truncate()
+                            .child(user)
+                    })),
+            );
+        if !is_choice {
+            return row
+                .border_color(it.surface_subtle)
+                .bg(it.surface_subtle)
+                .into_any_element();
+        }
+        row.role(Role::RadioButton)
+            .aria_label(says)
+            .aria_toggled(if is_chosen {
+                Toggled::True
+            } else {
+                Toggled::False
+            })
+            .border_color(if is_chosen {
+                it.primary_bg
+            } else {
+                it.border_divider
+            })
+            .tab_index(0)
+            .cursor_pointer()
+            .hover(move |this| this.bg(it.surface_subtle))
+            .focus_visible(move |this| this.shadow(focus_ring(it.focus, it.surface_raised)))
+            .on_click(cx.listener(move |this, _, window, cx| this.choose(at, window, cx)))
+            .children(is_chosen.then(|| icon("action.confirm", it.text_default)))
+            .into_any_element()
+    }
+
+    fn choices(&self, cx: &Context<Self>) -> impl IntoElement {
+        let label = t(if self.ask.is_new {
             Text::PasskeysWhere
         } else {
             Text::PasskeysWho
-        };
-        Choices::new(
-            ("passkey-choice", 0),
-            t(label),
-            self.ask.choices.iter().map(|it| self.label(it)).collect(),
-            Some(self.choice),
-            move |at, window, cx| {
-                let _ = this.update(cx, |this, cx| this.choose(at, window, cx));
-            },
-        )
+        });
+        let rows = self.ask.choices.iter().enumerate();
+        let rows: Vec<_> = rows.map(|(at, it)| self.row(at, it, cx)).collect();
+        div()
+            .id("passkey-choices")
+            .when(rows.len() > 1, |this| this.role(Role::RadioGroup))
+            .aria_label(label.clone())
+            .flex()
+            .flex_col()
+            .flex_shrink(1.0)
+            .min_h(u(Px(72.0)))
+            .overflow_y_scroll()
+            .gap(u(space::X2))
+            .when(rows.len() > 1, |this| {
+                this.child(
+                    div()
+                        .flex_none()
+                        .typeset(&typography::LABEL)
+                        .text_color(palette(cx).text_muted)
+                        .child(label),
+                )
+            })
+            .children(rows)
     }
 
     #[cfg(test)]
     pub fn says(&self) -> (Vec<SharedString>, bool, Option<SharedString>) {
-        let choices = self.ask.choices.iter().map(|it| self.label(it));
+        let choices = self.ask.choices.iter().map(|it| self.names(it).0);
         (choices.collect(), self.wants_password(), self.error.clone())
     }
 }
@@ -205,16 +295,11 @@ impl Render for PasskeyPrompt {
                 .flex_none()
                 .child(motion::shaken(field, self.refusals))
         });
-        let choices = div()
-            .id("passkey-choices")
-            .flex_shrink(1.0)
-            .min_h(u(Px(56.0)))
-            .overflow_y_scroll()
-            .child(self.choices(cx));
+        let choices = self.choices(cx);
         let action = if self.ask.is_new {
-            Message::ActionSave
+            m(Message::ActionSave)
         } else {
-            Message::ActionContinue
+            t(Text::SetupSignIn)
         };
         let card = div()
             .id("passkey")
@@ -266,7 +351,7 @@ impl Render for PasskeyPrompt {
                     .flex_wrap()
                     .gap(u(space::X2))
                     .child(
-                        Button::new("allow-passkey", m(action), ButtonKind::Primary)
+                        Button::new("allow-passkey", action, ButtonKind::Primary)
                             .disabled(self.is_busy)
                             .on_click(cx.listener(|this, _, window, cx| this.submit(window, cx))),
                     )

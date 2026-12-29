@@ -240,7 +240,7 @@
   "passkeys.new": "Nouvel identifiant",
   "passkeys.on": "Activé",
   "passkeys.open": "Ouvrir les paramètres de Windows",
-  "passkeys.sees": "Windows pourra alors voir le site et le nom d’utilisateur de chaque clé d’accès.",
+  "passkeys.sees": "Windows propose Oriel lorsque vous enregistrez ou utilisez une clé d’accès, et voit le site et le nom d’utilisateur de chacune.",
   "passkeys.title": "Clés d’accès dans Windows",
   "passkeys.where": "Enregistrer dans",
   "passkeys.who": "Compte",

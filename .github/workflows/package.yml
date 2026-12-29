@@ -75,10 +75,11 @@ jobs:
       - if: runner.os == 'Windows'
         shell: pwsh
         run: |
-          $made = cargo test --release --locked -p oriel-platform --test passkeys --no-run --message-format=json |
-            ConvertFrom-Json | Where-Object { $_.executable -and $_.target.name -eq 'passkeys' }
+          $made = cargo test --release --locked -p oriel-platform --lib --test passkeys --no-run --message-format=json |
+            ConvertFrom-Json | Where-Object executable
           New-Item -ItemType Directory target/try | Out-Null
-          Copy-Item $made.executable target/try/passkeys.exe
+          Copy-Item ($made | Where-Object { $_.target.name -eq 'passkeys' }).executable target/try/passkeys.exe
+          Copy-Item ($made | Where-Object { $_.target.name -eq 'oriel_platform' }).executable target/try/formats.exe
           $mt = Get-ChildItem 'C:\Program Files (x86)\Windows Kits\10\bin\10.*\x64\mt.exe' | Select-Object -Last 1
           & $mt -nologo -manifest packaging/windows/identity.manifest '-outputresource:target/try/passkeys.exe;#1'
       - if: runner.os == 'Windows'
@@ -121,7 +122,15 @@ jobs:
           # The vault has to be where it is without the package.
           Get-ChildItem "$env:LOCALAPPDATA\oriel"
           if (Get-ChildItem -Recurse "$env:LOCALAPPDATA\Packages\Apagafuegos.Oriel*" -Filter oriel) { throw 'another folder' }
+      - name: Requests are read as Windows writes them
+        if: matrix.os == 'windows-11-arm'
+        env: { ORIEL_NEEDS_PASSKEYS: "1" }
+        run: |
+          ./formats.exe passkeys::windows
+          if ($LASTEXITCODE) { throw 'failed' }
+      # Windows Server has no other places for passkeys.
       - name: Windows takes Oriel and its passkeys
+        if: matrix.os == 'windows-11-arm'
         run: |
           & "$env:LOCALAPPDATA\Programs\Oriel\passkeys.exe" --ignored --nocapture windows_takes_oriel_and_its_passkeys
           if ($LASTEXITCODE) { throw 'failed' }

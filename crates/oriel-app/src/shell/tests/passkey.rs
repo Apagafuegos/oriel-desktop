@@ -82,7 +82,7 @@ fn enter_saves_it_where_it_belongs() {
     let created = app.create();
     let prompt = app.prompt(cx);
     let (choices, wants_password, _) = prompt.read_with(cx, |it, _| it.says());
-    assert_eq!(choices, ["GitHub · jane", "New login"]);
+    assert_eq!(choices, ["GitHub", "New login"]);
     assert!(!wants_password);
     cx.simulate_keystrokes("enter");
     wait(cx, |cx| !app.is_asked(cx));
@@ -149,7 +149,7 @@ fn the_door_says_what_it_is_for() {
         })
     };
     wait(cx, |cx| says(cx).is_some());
-    assert_eq!(says(cx).unwrap(), "Save a passkey for github.com?");
+    assert_eq!(says(cx).unwrap(), "Passkey · github.com");
     app.unlock();
     app.prompt(cx);
     cx.simulate_keystrokes("enter");

@@ -4,11 +4,11 @@ use oriel_services::requests::{GetPasskeys, TurnOffPasskeys, TurnOnPasskeys};
 use oriel_services::{Event, ProviderState};
 use oriel_ui::gpui::prelude::*;
 use oriel_ui::gpui::{AnyElement, Context, Role, SharedString, Subscription, Window, div};
-use oriel_ui::{Button, ButtonKind, notice, space, u};
+use oriel_ui::{Button, ButtonKind, Typeset, notice, palette, space, typography, u};
 
 use super::{card, heading};
 use crate::Services;
-use crate::texts::{Text, error_text, t};
+use crate::texts::{Message, Text, error_text, m, t};
 
 pub struct PasskeysCard {
     services: Services,
@@ -95,13 +95,23 @@ impl PasskeysCard {
             ProviderState::On => (None, None),
         };
         let off = (self.state != ProviderState::Unknown).then(|| {
-            let label = t(Text::BiometricsTurnOff);
-            Button::new("passkeys-off", label, ButtonKind::Quiet)
+            let (label, kind) = if self.state == ProviderState::On {
+                (t(Text::BiometricsTurnOff), ButtonKind::Secondary)
+            } else {
+                (m(Message::ActionCancel), ButtonKind::Quiet)
+            };
+            Button::new("passkeys-off", label, kind)
                 .disabled(self.is_busy)
                 .on_click(cx.listener(|this, _, _, cx| this.turn(false, cx)))
         });
         let buttons = div().flex().flex_wrap().gap(u(space::X2));
-        let text = text.map(|it| div().child(t(it)).into_any_element());
+        let text = text.map(|it| {
+            div()
+                .typeset(&typography::CAPTION)
+                .text_color(palette(cx).text_muted)
+                .child(t(it))
+                .into_any_element()
+        });
         let buttons = buttons.children(on).children(off).into_any_element();
         text.into_iter().chain([buttons]).collect()
     }

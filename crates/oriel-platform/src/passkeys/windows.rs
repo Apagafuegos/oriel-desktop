@@ -12,9 +12,9 @@ use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
 use sha2::{Digest, Sha256};
 use windows::Win32::Foundation::{
-    APPMODEL_ERROR_NO_PACKAGE, CLASS_E_NOAGGREGATION, E_FAIL, E_INVALIDARG, E_POINTER, ERROR_BUSY,
-    HWND, NTE_BAD_SIGNATURE, NTE_EXISTS, NTE_NOT_FOUND, NTE_NOT_SUPPORTED, NTE_USER_CANCELLED,
-    S_OK,
+    APPMODEL_ERROR_NO_PACKAGE, CLASS_E_NOAGGREGATION, E_FAIL, E_INVALIDARG, E_NOTIMPL, E_POINTER,
+    ERROR_BUSY, HWND, NTE_BAD_SIGNATURE, NTE_EXISTS, NTE_NOT_FOUND, NTE_NOT_SUPPORTED,
+    NTE_USER_CANCELLED, S_OK,
 };
 use windows::Win32::Security::Cryptography::{
     BCRYPT_PSS_PADDING_INFO, BCRYPT_SHA256_ALGORITHM, MS_KEY_STORAGE_PROVIDER, NCRYPT_FLAGS,
@@ -179,6 +179,8 @@ impl PasskeyProvider for WindowsPasskeys {
         match (result, state) {
             (S_OK, 1) => ProviderState::On,
             (S_OK, _) => ProviderState::Off,
+            // Windows Server has the function, but nothing behind it.
+            (E_NOTIMPL, _) => ProviderState::Unsupported,
             _ => ProviderState::Unknown,
         }
     }
@@ -773,8 +775,15 @@ mod tests {
     }
 
     fn try_with(request: Vec<u8>) -> Option<(Arc<Desk>, Authenticator, Genuine)> {
-        // Older versions of Windows cannot read these.
-        let api = api()?;
+        // Older versions of Windows cannot read these, and Windows Server only says so.
+        let mut decoded = ptr::null_mut();
+        let api = api().filter(|it| {
+            // SAFETY: One byte is there, and it is no request.
+            unsafe { (it.decode_get)(1, [0].as_ptr(), &raw mut decoded) != E_NOTIMPL }
+        });
+        // Where they have to work, nobody may skip them.
+        assert!(api.is_some() || std::env::var_os("ORIEL_NEEDS_PASSKEYS").is_none());
+        let api = api?;
         let desk = Arc::new(Desk::default());
         let ours = Authenticator {
             api,

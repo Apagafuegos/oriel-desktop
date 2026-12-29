@@ -240,7 +240,7 @@
   "passkeys.new": "Новый логин",
   "passkeys.on": "Включено",
   "passkeys.open": "Открыть параметры Windows",
-  "passkeys.sees": "Windows будет видеть сайт и имя пользователя каждого ключа доступа.",
+  "passkeys.sees": "Windows предлагает Oriel, когда вы сохраняете или используете ключ доступа, и видит сайт и имя пользователя каждого из них.",
   "passkeys.title": "Ключи доступа в Windows",
   "passkeys.where": "Сохранить в",
   "passkeys.who": "Учётная запись",

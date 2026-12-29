@@ -240,7 +240,7 @@
   "passkeys.new": "Yeni giriş bilgisi",
   "passkeys.on": "Açık",
   "passkeys.open": "Windows ayarlarını aç",
-  "passkeys.sees": "Windows her geçiş anahtarının sitesini ve kullanıcı adını görebilir.",
+  "passkeys.sees": "Bir geçiş anahtarı kaydettiğinizde veya kullandığınızda Windows, Oriel’i önerir ve her birinin sitesini ve kullanıcı adını görür.",
   "passkeys.title": "Windows’ta geçiş anahtarları",
   "passkeys.where": "Kaydedileceği yer",
   "passkeys.who": "Hesap",

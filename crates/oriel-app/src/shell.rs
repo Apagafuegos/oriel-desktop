@@ -11,7 +11,7 @@ use oriel_ui::{Appearance, Typeset, palette, set_appearance, space, typography, 
 
 use crate::Services;
 use crate::shared::Shared;
-use crate::texts::{Text, error_text, passkey_title, t};
+use crate::texts::{Message, Text, error_text, m, t};
 use crate::views::agent_approval::{self, AgentApproval};
 use crate::views::door::{Door, Start};
 use crate::views::passkey::{self, PasskeyPrompt};
@@ -242,7 +242,8 @@ impl Shell {
     ) {
         match (&self.screen, &self.services) {
             (Screen::Door(door), _) => {
-                let title = ask.as_ref().map(passkey_title);
+                let title =
+                    ask.map(|it| format!("{} · {}", m(Message::ItemTypePasskey), it.site).into());
                 door.update(cx, |it, cx| it.set_passkey(title, cx));
             }
             (Screen::Vault(_), Some(services)) => {

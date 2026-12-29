@@ -240,7 +240,7 @@
   "passkeys.new": "新建登录信息",
   "passkeys.on": "已开启",
   "passkeys.open": "打开 Windows 设置",
-  "passkeys.sees": "开启后，Windows 可以看到每个通行密钥的网站和用户名。",
+  "passkeys.sees": "保存或使用通行密钥时，Windows 会提供 Oriel 选项，并能看到每个通行密钥的网站和用户名。",
   "passkeys.title": "Windows 中的通行密钥",
   "passkeys.where": "保存到",
   "passkeys.who": "账户",
