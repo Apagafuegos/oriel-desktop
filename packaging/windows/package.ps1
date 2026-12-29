@@ -12,7 +12,7 @@ function Run([string]$tool, [string[]]$with) {
   if ($LASTEXITCODE) { throw "$tool failed" }
 }
 
-New-Item -ItemType Directory -Force $Output | Out-Null
+$Output = (New-Item -ItemType Directory -Force $Output).FullName
 $folder = Join-Path $Output 'package'
 Copy-Item -Recurse "$PSScriptRoot\package" $folder
 $manifest = "$folder\AppxManifest.xml"
@@ -46,7 +46,8 @@ try {
   Remove-Item -Force -ErrorAction SilentlyContinue $key
 }
 # The installer trusts this certificate, so it has to be the one of the package.
-$signer = (Get-AuthenticodeSignature "$Output\oriel.msix").SignerCertificate.Thumbprint
-$trusted = [Security.Cryptography.X509Certificates.X509Certificate2]::new($certificate).Thumbprint
-if ($signer -ne $trusted) { throw 'the certificate belongs to another key' }
-Set-Content -NoNewline "$Output\thumbprint.txt" $trusted
+$signer = (Get-AuthenticodeSignature -FilePath "$Output\oriel.msix").SignerCertificate.Thumbprint
+$trusted = (Get-PfxCertificate -FilePath $certificate).Thumbprint
+Write-Host "Signed by $signer, trusted is $trusted"
+if (-not $trusted -or $signer -ne $trusted) { throw 'the certificate belongs to another key' }
+[IO.File]::WriteAllText("$Output\thumbprint.txt", $trusted)
