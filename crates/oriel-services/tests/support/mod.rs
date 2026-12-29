@@ -7,6 +7,7 @@
 
 pub mod finger;
 pub mod local;
+pub mod system;
 
 use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};

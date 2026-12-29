@@ -1,8 +1,8 @@
 //! The window: shows the door or the vault, and asks whether a browser may be unlocked, or whether
 //! an agent may use a login.
 
-use oriel_services::requests::{AllowBrowser, GetState};
-use oriel_services::{AccountState, Asking, Event, LockReason, Proof};
+use oriel_services::requests::{AllowBrowser, GetPasskeyAsk, GetState};
+use oriel_services::{AccountState, Asking, Event, LockReason, PasskeyAsk, Proof};
 use oriel_ui::gpui::prelude::*;
 use oriel_ui::gpui::{AnyElement, Context, Entity, SharedString, Window, div};
 use oriel_ui::keymap::{LockVault, bind_keys};
@@ -11,9 +11,10 @@ use oriel_ui::{Appearance, Typeset, palette, set_appearance, space, typography, 
 
 use crate::Services;
 use crate::shared::Shared;
-use crate::texts::{Text, error_text, t};
+use crate::texts::{Message, Text, error_text, m, t};
 use crate::views::agent_approval::{self, AgentApproval};
 use crate::views::door::{Door, Start};
+use crate::views::passkey::{self, PasskeyPrompt};
 use crate::views::permit::{Decided, Permit};
 use crate::views::window::{closing, opening};
 use crate::views::workspace::{SignInAgain, Workspace};
@@ -37,6 +38,8 @@ pub struct Shell {
     permit: Option<Entity<Permit>>,
     /// What an agent wants. Waits until there is no question about a browser.
     approval: Option<Entity<AgentApproval>>,
+    /// The passkey that the system wants.
+    passkey: Option<Entity<PasskeyPrompt>>,
     /// An item to show as soon as the vault is open.
     wanted: Option<String>,
     /// The window that opens into the vault, or closes over it.
@@ -63,6 +66,7 @@ impl Shell {
                     asking: None,
                     permit: None,
                     approval: None,
+                    passkey: None,
                     wanted: None,
                     film: None,
                 };
@@ -97,6 +101,7 @@ impl Shell {
             asking: None,
             permit: None,
             approval: None,
+            passkey: None,
             wanted: None,
             film: None,
         };
@@ -115,6 +120,7 @@ impl Shell {
             // Nothing of the vault stays on the screen while the services lock it.
             self.screen = Screen::Empty;
             self.approval = None;
+            self.passkey = None;
             shared
                 .watch
                 .update(cx, |it, cx| it.lock(LockReason::User, cx));
@@ -185,7 +191,9 @@ impl Shell {
             return;
         };
         let prompt = shared.agents.read(cx).state.prompt.clone();
-        let is_free = matches!(self.screen, Screen::Vault(_)) && self.permit.is_none();
+        let is_free = matches!(self.screen, Screen::Vault(_))
+            && self.permit.is_none()
+            && self.passkey.is_none();
         let shown = self.approval.as_ref().map(|it| it.read(cx).prompt().id);
         match prompt.filter(|_| is_free) {
             Some(prompt) if shown == Some(prompt.id) => {}
@@ -213,6 +221,67 @@ impl Shell {
         cx.notify();
     }
 
+    /// Shows what the system wants a passkey for, or no longer.
+    fn look_for_passkey(&self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(services) = &self.services else {
+            return;
+        };
+        let ask = services.call(GetPasskeyAsk);
+        cx.spawn_in(window, async move |this, cx| {
+            let Ok(ask) = ask.await else { return };
+            let _ = this.update_in(cx, |this, window, cx| this.show_passkey(ask, window, cx));
+        })
+        .detach();
+    }
+
+    fn show_passkey(
+        &mut self,
+        ask: Option<PasskeyAsk>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        match (&self.screen, &self.services) {
+            (Screen::Door(door), _) => {
+                let title =
+                    ask.map(|it| format!("{} · {}", m(Message::ItemTypePasskey), it.site).into());
+                door.update(cx, |it, cx| it.set_passkey(title, cx));
+            }
+            (Screen::Vault(_), Some(services)) => {
+                // Without choices, the services are still busy with it.
+                let ask = ask.filter(|it| !it.choices.is_empty());
+                let shown = self.passkey.as_ref().map(|it| it.read(cx).ask().id);
+                match ask {
+                    Some(ask) if shown == Some(ask.id) => {}
+                    Some(ask) => {
+                        let services = services.clone();
+                        let prompt = cx.new(|cx| PasskeyPrompt::new(services, ask, window, cx));
+                        cx.subscribe_in(
+                            &prompt,
+                            window,
+                            |this, _, _: &passkey::Decided, window, cx| {
+                                this.end_passkey(window, cx);
+                            },
+                        )
+                        .detach();
+                        self.passkey = Some(prompt);
+                        // Comes back after this one, without what was typed.
+                        self.approval = None;
+                    }
+                    None if shown.is_some() => self.end_passkey(window, cx),
+                    None => {}
+                }
+            }
+            _ => {}
+        }
+        cx.notify();
+    }
+
+    fn end_passkey(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.passkey = None;
+        self.rest(window, cx);
+        self.look_what_agents_want(window, cx);
+    }
+
     /// The user has opened the vault while the door said that this browser comes along.
     fn let_in(&mut self, cx: &mut Context<Self>) {
         if let (Screen::Door(_), Some(asking), Some(services)) =
@@ -237,6 +306,7 @@ impl Shell {
                 self.screen = Screen::Empty;
                 self.permit = None;
                 self.approval = None;
+                self.passkey = None;
                 self.asking = None;
                 let why = (event == Event::SignedOut).then(|| t(Text::AccountSignedOut));
                 self.show(why, window, cx);
@@ -251,7 +321,9 @@ impl Shell {
                     vault.update(cx, |it, cx| it.set_online(is_online, cx));
                 }
             }
-            Event::BrowsersChanged
+            Event::PasskeyAsks | Event::PasskeysChanged => self.look_for_passkey(window, cx),
+            Event::PasskeyStored
+            | Event::BrowsersChanged
             | Event::BrowserAsks
             | Event::Show(_)
             | Event::PreferencesChanged
@@ -307,6 +379,7 @@ impl Shell {
                         this.screen = Screen::Vault(vault);
                         this.film = Some(Film::new(motion::OPEN));
                         this.look_who_asks(window, cx);
+                        this.look_for_passkey(window, cx);
                         return this.look_what_agents_want(window, cx);
                     }
                     Ok(AccountState::Locked {
@@ -331,6 +404,7 @@ impl Shell {
                 let door = cx.new(|cx| Door::new(services, start, why, window, cx));
                 this.screen = Screen::Door(door);
                 this.look_who_asks(window, cx);
+                this.look_for_passkey(window, cx);
             });
         })
         .detach();
@@ -376,6 +450,7 @@ impl Render for Shell {
             .child(screen)
             .children(self.permit.clone())
             .children(self.approval.clone())
+            .children(self.passkey.clone())
     }
 }
 

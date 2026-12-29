@@ -1,6 +1,7 @@
 //! What the interface can ask for, and what it is told without asking.
 
 mod agents;
+mod passkeys;
 
 use std::path::Path;
 use std::sync::Arc;
@@ -9,7 +10,7 @@ use std::time::Duration;
 
 use oriel_bridge::{AgentDesk, Bridge, Show};
 use oriel_client::{ApiRequest, Sync};
-use oriel_platform::{Availability, BiometricVault};
+use oriel_platform::{Availability, BiometricVault, PasskeyProvider};
 use tokio::sync::Mutex;
 
 use crate::account::{Account, Accounts};
@@ -20,6 +21,7 @@ use crate::bridge::Events;
 use crate::browsers;
 use crate::files::Files;
 use crate::net::Net;
+use crate::passkeys::PasskeyService;
 use crate::preferences::{self, Preferences};
 use crate::proof::Prover;
 use crate::tokens::TokenStore;
@@ -78,6 +80,12 @@ pub enum Event {
     AgentAsks,
     /// Something new is in the record of what agents did.
     AgentsRecorded,
+    /// The system wants a passkey, and the user has to open the vault or to choose.
+    PasskeyAsks,
+    /// A passkey was made. The server does not have it yet.
+    PasskeyStored,
+    /// The request is over, or the system knows Oriel now, or no longer.
+    PasskeysChanged,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -131,6 +139,8 @@ pub struct Service {
     desk: Option<Arc<dyn AgentDesk>>,
     /// Brings them here from elsewhere. `None` if none could come.
     relay: Option<Arc<Relay>>,
+    /// `None` where the system wants none, as in most tests.
+    passkeys: Option<PasskeyService>,
 }
 
 impl Service {
@@ -148,6 +158,7 @@ impl Service {
             agents,
             desk: None,
             relay: None,
+            passkeys: None,
             accounts: Arc::new(Mutex::new(Accounts::new(
                 files.clone(),
                 vault.clone(),
@@ -214,6 +225,19 @@ impl Service {
         #[cfg(unix)]
         tokio::spawn(end_with_the_session(agents, bridge.clone()));
         self.browsers = Some(bridge);
+        self
+    }
+
+    /// Gives the system passkeys, if it wants some.
+    #[must_use]
+    pub fn with_passkeys(mut self, provider: Arc<dyn PasskeyProvider>) -> Self {
+        self.passkeys = Some(PasskeyService::start(
+            provider,
+            self.vault.clone(),
+            self.accounts.clone(),
+            self.files.clone(),
+            self.events.clone(),
+        ));
         self
     }
 
@@ -355,6 +379,7 @@ async fn end_with_the_session(agents: AgentService, browsers: Bridge) {
 /// [`GetDraft`](requests::GetDraft).
 pub mod requests {
     pub use super::agents::*;
+    pub use super::passkeys::*;
     use std::path::PathBuf;
 
     use oriel_bridge::manifests::{self, Installed};

@@ -2,6 +2,7 @@
 
 mod browsers;
 mod import;
+mod passkeys;
 mod quick;
 
 use oriel_services::requests::{GetState, TurnOffBiometrics, TurnOnBiometrics};
@@ -20,6 +21,7 @@ use oriel_ui::{
 
 use self::browsers::BrowsersCard;
 use self::import::ImportCard;
+use self::passkeys::PasskeysCard;
 use self::quick::QuickCard;
 use super::eye;
 use crate::Services;
@@ -45,6 +47,7 @@ pub struct Settings {
     error: Option<SharedString>,
     browsers: Entity<BrowsersCard>,
     import: Entity<ImportCard>,
+    passkeys: Entity<PasskeysCard>,
     /// Not without windows, as in a test.
     quick: Option<Entity<QuickCard>>,
     _enter: Vec<Subscription>,
@@ -59,11 +62,13 @@ impl Settings {
     ) -> Self {
         let browsers = cx.new(|cx| BrowsersCard::new(services.clone(), cx));
         let import = cx.new(|cx| ImportCard::new(services.clone(), window, cx));
+        let passkeys = cx.new(|cx| PasskeysCard::new(services.clone(), window, cx));
         let quick = windows(cx);
         let quick = quick.map(|it| cx.new(|cx| QuickCard::new(&services, it, cx)));
         let mut this = Self {
             browsers,
             import,
+            passkeys,
             quick,
             services,
             setup,
@@ -393,6 +398,7 @@ impl Render for Settings {
             .when(self.has_fingerprint(), |this| this.child(section))
             .child(self.import.clone())
             .child(self.browsers.clone())
+            .child(self.passkeys.clone())
             .children(self.quick.clone())
     }
 }

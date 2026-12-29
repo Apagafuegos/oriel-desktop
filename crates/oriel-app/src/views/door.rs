@@ -12,8 +12,8 @@ use oriel_ui::gpui::{
     AnyElement, Context, Entity, Focusable, Role, SharedString, Subscription, Window, div, px,
 };
 use oriel_ui::{
-    Button, ButtonKind, Checkbox, InputEvent, InputState, Moves, TextField, Typeset, mark,
-    masked_input, motion, notice, palette, space, text_input, typography, u,
+    Button, ButtonKind, Checkbox, InputEvent, InputState, Moves, TextField, Typeset, icon, mark,
+    masked_input, motion, notice, palette, radius, space, text_input, typography, u,
 };
 
 use super::eye;
@@ -54,6 +54,8 @@ pub struct Door {
     is_asking: bool,
     /// A browser that is unlocked together with the vault.
     asking: Option<Asking>,
+    /// What a passkey is wanted for as soon as the vault is open.
+    passkey: Option<SharedString>,
     /// The user can leave that browser locked.
     unlocks_too: bool,
     error: Option<SharedString>,
@@ -105,6 +107,7 @@ impl Door {
             shortcut: Shortcut::Off,
             is_asking: false,
             asking: None,
+            passkey: None,
             unlocks_too: true,
             error,
             refusals: 0,
@@ -152,6 +155,16 @@ impl Door {
             self.unlocks_too = true;
         }
         self.asking = asking;
+        cx.notify();
+    }
+
+    #[cfg(test)]
+    pub const fn passkey(&self) -> Option<&SharedString> {
+        self.passkey.as_ref()
+    }
+
+    pub fn set_passkey(&mut self, passkey: Option<SharedString>, cx: &mut Context<Self>) {
+        self.passkey = passkey;
         cx.notify();
     }
 
@@ -684,6 +697,17 @@ impl Render for Door {
                         this.child(div().text_color(it.text_muted).truncate().child(email))
                     }),
             )
+            .children(self.passkey.clone().map(|passkey| {
+                div()
+                    .id("door-passkey")
+                    .flex()
+                    .gap(u(space::X3))
+                    .p(u(space::X3))
+                    .rounded(u(radius::LG))
+                    .bg(it.surface_subtle)
+                    .child(icon("item.passkey", it.text_muted))
+                    .child(div().flex_1().min_w_0().child(passkey))
+            }))
             .child(motion::shaken(fields, self.refusals))
             .children(self.companion(cx))
             .children(paused)

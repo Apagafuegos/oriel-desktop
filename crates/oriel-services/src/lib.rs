@@ -11,6 +11,7 @@ mod draft;
 mod error;
 mod files;
 mod net;
+mod passkeys;
 mod preferences;
 mod proof;
 mod records;
@@ -33,12 +34,13 @@ pub use oriel_client::Arrange;
 pub use oriel_domain::SecretString;
 pub use oriel_domain::generator;
 pub use oriel_domain::models::{self, ItemKind, ItemSummary};
-pub use oriel_platform::{Availability, BiometricVault};
+pub use oriel_platform::{Availability, BiometricVault, PasskeyProvider, ProviderState};
+pub use passkeys::PasskeyAsk;
 pub use preferences::Preferences;
 pub use proof::Proof;
 pub use search::Search;
 pub use service::{AccountState, BiometricSetup, Event, LockReason, Service, requests};
-pub use vault::{Code, FolderName, Found, Index, Organize};
+pub use vault::{Code, FolderName, Found, Index, Organize, PasskeyChoice};
 
 /// Lets the app that runs already come to the front. Returns whether there is one.
 #[must_use]

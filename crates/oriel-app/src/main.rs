@@ -14,13 +14,17 @@ fn main() -> ExitCode {
     if has("--unregister-browsers") {
         // For uninstalling.
         oriel_services::unregister_browsers();
+        let _ = oriel_platform::passkey_provider().remove();
         return ExitCode::SUCCESS;
     }
     // For desktops that have shortcuts of their own.
     let first = if has("--launcher") {
-        Show::Launcher
+        Some(Show::Launcher)
+    } else if has("--passkeys") {
+        // Windows starts the app for a passkey, and says next what it wants.
+        None
     } else {
-        Show::Window
+        Some(Show::Window)
     };
     let Some(app) = App::start(first) else {
         return ExitCode::SUCCESS;

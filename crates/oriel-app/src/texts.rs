@@ -5,7 +5,7 @@ use std::sync::OnceLock;
 
 use jiff::Timestamp;
 use jiff::tz::TimeZone;
-use oriel_services::ServiceError;
+use oriel_services::{PasskeyAsk, ServiceError};
 use oriel_ui::gpui::SharedString;
 pub use oriel_ui::i18n::Message;
 use oriel_ui::i18n::{Arg, Locale};
@@ -224,6 +224,14 @@ texts! {
     OrganizeNewFolder = "organize.newFolder",
     OrganizeRename = "organize.rename",
     OrganizeTitle = "organize.title",
+    PasskeysAllow = "passkeys.allow",
+    PasskeysNew = "passkeys.new",
+    PasskeysOn = "passkeys.on",
+    PasskeysOpen = "passkeys.open",
+    PasskeysSees = "passkeys.sees",
+    PasskeysTitle = "passkeys.title",
+    PasskeysWhere = "passkeys.where",
+    PasskeysWho = "passkeys.who",
     PickAll = "pick.all",
     PickChange = "pick.change",
     PickCount = "pick.count",
@@ -305,6 +313,17 @@ pub fn m(message: Message) -> SharedString {
 /// A text with the name of something in it.
 pub fn named(text: Text, name: &str) -> SharedString {
     t(text).replace("{name}", name).into()
+}
+
+/// What a site or an app wants.
+pub fn passkey_title(ask: &PasskeyAsk) -> SharedString {
+    let message = if ask.is_new {
+        Message::PasskeyCreateTitle
+    } else {
+        Message::PasskeyUseTitle
+    };
+    let site = Arg::Text(&ask.site);
+    message.format(texts().0, &[("rpId", site)]).into()
 }
 
 /// The question before two of them become one.

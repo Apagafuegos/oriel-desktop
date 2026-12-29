@@ -5395,13 +5395,17 @@ version = "0.4.0"
 dependencies = [
  "arboard",
  "ashpd 0.14.3",
+ "base64 0.22.1",
  "dirs",
  "futures-util",
  "global-hotkey",
  "oo7",
  "rustix",
+ "sha2 0.11.3",
  "thiserror 2.0.24",
  "tokio",
+ "windows 0.62.2",
+ "windows-core 0.62.2",
  "zbus 6.9.0",
  "zeroize",
 ]

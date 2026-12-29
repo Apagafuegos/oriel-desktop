@@ -1,6 +1,8 @@
 //! The open vault: its keys and the encrypted store. Whatever needs either goes through here, so
 //! that locking takes both away from everybody at once.
 
+mod passkeys;
+
 use std::collections::HashMap;
 use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -19,6 +21,8 @@ use crate::detail::{ItemDetail, value};
 use crate::draft::Draft;
 use crate::records::Record;
 use crate::{Secret, ServiceError, now_ms};
+
+pub use self::passkeys::PasskeyChoice;
 
 /// How long the master password counts for an item that asks for it.
 const CONFIRMED_FOR: Duration = Duration::from_secs(5 * 60);

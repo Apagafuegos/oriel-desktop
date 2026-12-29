@@ -6,7 +6,9 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use oriel_platform::{Hotkey, HotkeyState};
-use oriel_services::requests::{GetPreferences, Quit, SetPreferences};
+use oriel_services::requests::{
+    GetPasskeyAsk, GetPreferences, Quit, RefusePasskey, SetPreferences,
+};
 use oriel_services::{Event, Preferences, Show};
 use oriel_ui::Root;
 use oriel_ui::gpui::{
@@ -26,12 +28,16 @@ use crate::views::launcher::Launcher;
 const APP: &str = "com.oriel.desktop";
 /// Has room for seven whole rows.
 const QUICK: (f32, f32) = (760.0, 496.0);
+/// So that the answer for a passkey is on its way before the app may end.
+const AFTER_PASSKEY: Duration = Duration::from_millis(300);
 
 pub struct Windows {
     services: Services,
     main: Option<(WindowHandle<Root>, WeakEntity<Shell>)>,
     quick: Option<AnyWindowHandle>,
     hotkey: Hotkey,
+    /// The user is asked about a passkey, and whether the window was opened only for that.
+    passkey: Option<bool>,
     pub preferences: Preferences,
 }
 
@@ -45,7 +51,7 @@ pub fn windows(cx: &App) -> Option<Entity<Windows>> {
 
 impl Windows {
     /// Starts with one of the windows.
-    pub fn start(services: Services, first: Show, cx: &mut App) {
+    pub fn start(services: Services, first: Option<Show>, cx: &mut App) {
         let preferences = services.call_blocking(GetPreferences).unwrap_or_default();
         let (pressed, changed) = (services.clone(), services.clone());
         let mut hotkey = Hotkey::new(
@@ -60,6 +66,7 @@ impl Windows {
             main: None,
             quick: None,
             hotkey,
+            passkey: None,
             preferences,
         });
         cx.set_global(Here(it));
@@ -74,6 +81,7 @@ impl Windows {
         cx.on_action(|_: &QuitApp, cx| cx.quit());
         cx.on_window_closed(|cx, _| {
             if cx.windows().is_empty() {
+                leave_passkey(cx);
                 rest(cx);
             }
         })
@@ -86,14 +94,17 @@ impl Windows {
                         open_main(None, cx);
                     }
                     Event::Show(Show::Launcher) => toggle_quick(cx),
+                    Event::PasskeyAsks => ask_for_passkey(cx),
+                    Event::PasskeysChanged => end_passkey(cx),
                     _ => {}
                 });
             }
         })
         .detach();
         match first {
-            Show::Window => open_main(None, cx),
-            Show::Launcher => toggle_quick(cx),
+            Some(Show::Window) => open_main(None, cx),
+            Some(Show::Launcher) => toggle_quick(cx),
+            None => {}
         }
     }
 
@@ -130,6 +141,52 @@ impl Windows {
         services.emit(Event::PreferencesChanged);
         drop(saved);
     }
+}
+
+fn ask_for_passkey(cx: &mut App) {
+    let Some(windows) = windows(cx) else { return };
+    let main = windows.read(cx).main.clone();
+    let is_open = main.is_some_and(|it| it.0.update(cx, |_, _, _| ()).is_ok());
+    windows.update(cx, |it, _| it.passkey = it.passkey.or(Some(!is_open)));
+    open_main(None, cx);
+}
+
+/// The request is over. A window that was only there for it goes, so that the user is back where
+/// they came from.
+fn end_passkey(cx: &mut App) {
+    let Some(windows) = windows(cx) else { return };
+    let ask = windows.read(cx).services.call(GetPasskeyAsk);
+    cx.spawn(async move |cx| {
+        if !matches!(ask.await, Ok(None)) {
+            return;
+        }
+        cx.background_executor().timer(AFTER_PASSKEY).await;
+        cx.update(|cx| {
+            let was_for_it = windows.update(cx, |it, _| it.passkey.take());
+            let main = windows.read(cx).main.clone();
+            if let (Some(true), Some((window, _))) = (was_for_it, main) {
+                let _ = window.update(cx, |_, window, _| window.remove_window());
+            } else if cx.windows().is_empty() {
+                rest(cx);
+            }
+        });
+    })
+    .detach();
+}
+
+/// The user has closed the window instead of answering.
+fn leave_passkey(cx: &mut App) {
+    let Some(windows) = windows(cx) else { return };
+    if windows.update(cx, |it, _| it.passkey.take()).is_none() {
+        return;
+    }
+    let services = windows.read(cx).services.clone();
+    cx.background_spawn(async move {
+        if let Ok(Some(ask)) = services.call(GetPasskeyAsk).await {
+            let _ = services.call(RefusePasskey(ask.id)).await;
+        }
+    })
+    .detach();
 }
 
 /// After the last window was closed. Without the hotkey, browsers and agents, nothing would bring it
