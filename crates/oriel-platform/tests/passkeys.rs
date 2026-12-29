@@ -8,7 +8,7 @@ use std::ffi::c_void;
 use std::ptr;
 
 use oriel_platform::{ProviderState, ShownPasskey, passkey_provider};
-use windows::Win32::Foundation::{E_INVALIDARG, HWND, NTE_BAD_SIGNATURE, S_OK};
+use windows::Win32::Foundation::{HWND, NTE_BAD_SIGNATURE, S_OK};
 use windows::Win32::System::Com::{
     CLSCTX_LOCAL_SERVER, COINIT_MULTITHREADED, CoCreateInstance, CoInitializeEx,
 };
@@ -99,7 +99,8 @@ fn the_app_answers_only_windows() {
         request.signature_len = 0;
         request.signature = ptr::null();
         let unsigned = app.get_assertion(&raw const request, &raw mut response);
-        assert!(unsigned == NTE_BAD_SIGNATURE || unsigned == E_INVALIDARG);
+        // RPC_X_NULL_REF_POINTER: COM itself refuses this one.
+        assert_eq!(unsigned, HRESULT::from_win32(1780));
         assert!(response.data.is_null());
     }
 }

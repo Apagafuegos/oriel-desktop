@@ -79,6 +79,7 @@ jobs:
             ConvertFrom-Json | Where-Object executable
           New-Item -ItemType Directory target/try | Out-Null
           Copy-Item ($made | Where-Object { $_.target.name -eq 'passkeys' }).executable target/try/passkeys.exe
+          Copy-Item target/try/passkeys.exe target/try/plain.exe
           Copy-Item ($made | Where-Object { $_.target.name -eq 'oriel_platform' }).executable target/try/formats.exe
           $mt = Get-ChildItem 'C:\Program Files (x86)\Windows Kits\10\bin\10.*\x64\mt.exe' | Select-Object -Last 1
           & $mt -nologo -manifest packaging/windows/identity.manifest '-outputresource:target/try/passkeys.exe;#1'
@@ -113,22 +114,41 @@ jobs:
           $package = Get-AppxPackage Apagafuegos.Oriel
           $package | Format-List PackageFullName, InstallLocation, SignatureKind, Status
           if ($package.Status -ne 'Ok') { throw 'Windows did not take the package' }
-      - name: Windows starts the app, which answers nobody else
+      # Windows Server has no other places for passkeys, so all of this needs Windows 11.
+      - name: The app answers only Windows, whoever has started it
+        if: matrix.os == 'windows-11-arm'
         run: |
-          Copy-Item passkeys.exe "$env:LOCALAPPDATA\Programs\Oriel"
-          & "$env:LOCALAPPDATA\Programs\Oriel\passkeys.exe" --ignored --nocapture the_app_answers_only_windows
-          if ($LASTEXITCODE) { throw 'failed' }
-          Get-Process oriel-desktop | Format-List Path, StartTime
-          # The vault has to be where it is without the package.
+          $oriel = "$env:LOCALAPPDATA\Programs\Oriel"
+          Copy-Item passkeys.exe $oriel
+          function Ask {
+            # Not part of the package, like the service that asks.
+            ./plain.exe --ignored --nocapture the_app_answers_only_windows
+            if ($LASTEXITCODE) { throw 'failed' }
+          }
+          function Running { @(Get-Process oriel-desktop -ErrorAction SilentlyContinue).Id }
+          Ask
+          $started = Running
+          if ($started.Count -ne 1) { throw 'Windows did not start the app' }
+          # Opening it now shows the window of the one that runs.
+          $second = Start-Process "$oriel\oriel-desktop.exe" -PassThru
+          if (-not $second.WaitForExit(20000)) { throw 'the app runs twice' }
+          Ask
+          if ("$(Running)" -ne "$started") { throw 'it is another app now' }
+          Stop-Process -Name oriel-desktop; Start-Sleep 3
+          Start-Process "$oriel\oriel-desktop.exe"; Start-Sleep 10
+          $opened = Running
+          Ask
+          if ("$(Running)" -ne "$opened") { throw 'Windows has not asked the open app' }
+          # The vault and the entries for browsers have to be where they are without the package.
           Get-ChildItem "$env:LOCALAPPDATA\oriel"
           if (Get-ChildItem -Recurse "$env:LOCALAPPDATA\Packages\Apagafuegos.Oriel*" -Filter oriel) { throw 'another folder' }
+          Get-ChildItem HKCU:\Software\*\*\NativeMessagingHosts, HKCU:\Software\*\NativeMessagingHosts -ErrorAction SilentlyContinue
       - name: Requests are read as Windows writes them
         if: matrix.os == 'windows-11-arm'
         env: { ORIEL_NEEDS_PASSKEYS: "1" }
         run: |
           ./formats.exe passkeys::windows
           if ($LASTEXITCODE) { throw 'failed' }
-      # Windows Server has no other places for passkeys.
       - name: Windows takes Oriel and its passkeys
         if: matrix.os == 'windows-11-arm'
         run: |
@@ -140,4 +160,4 @@ jobs:
           Start-Process -Wait "$env:LOCALAPPDATA\Programs\Oriel\unins000.exe" '/VERYSILENT /SUPPRESSMSGBOXES'
           Start-Sleep 5
           if (Get-AppxPackage Apagafuegos.Oriel) { throw 'the package is still there' }
-          if (-not (Test-Path "$env:LOCALAPPDATA\oriel")) { throw 'the vault is gone' }
+          if ('${{ matrix.os }}' -eq 'windows-11-arm' -and -not (Test-Path "$env:LOCALAPPDATA\oriel")) { throw 'the vault is gone' }

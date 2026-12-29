@@ -30,7 +30,8 @@
     <rescap:Capability Name="unvirtualizedResources" />
   </Capabilities>
   <Applications>
-    <Application Id="Oriel" Executable="oriel-desktop.exe" uap10:TrustLevel="mediumIL" uap10:RuntimeBehavior="win32App">
+    <!-- With "win32App", Windows ends an app that runs already instead of asking it. -->
+    <Application Id="Oriel" Executable="oriel-desktop.exe" uap10:TrustLevel="mediumIL" uap10:RuntimeBehavior="packagedClassicApp">
       <!-- The installer has made the entry in the start menu. -->
       <uap:VisualElements AppListEntry="none" DisplayName="Oriel" Description="Oriel" BackgroundColor="transparent"
         Square150x150Logo="Assets\Square150x150Logo.png" Square44x44Logo="Assets\Square44x44Logo.png" />
