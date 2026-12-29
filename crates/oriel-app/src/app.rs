@@ -20,7 +20,7 @@ impl App {
     /// Starts the services. If they cannot, the window says why. `None` if the app runs already,
     /// and has come to the front.
     #[must_use]
-    pub fn start(first: Show) -> Option<Self> {
+    pub fn start(first: Option<Show>) -> Option<Self> {
         let Some(folder) = oriel_platform::data_folder() else {
             let problem = Err(error_text(ServiceError::Storage));
             return Some(Self { services: problem });
@@ -28,10 +28,11 @@ impl App {
         let services = ServiceRuntime::start(|events| {
             let service = Service::new(&folder, oriel_platform::biometrics(), events)?;
             Ok(service
+                .with_passkeys(oriel_platform::passkey_provider())
                 .with_agents(oriel_services::agents::holder_desk)
                 .with_browsers(&folder, &oriel_services::endpoint()))
         });
-        if matches!(services, Err(ServiceError::AlreadyRunning)) && show_running(first) {
+        if matches!(services, Err(ServiceError::AlreadyRunning)) && first.is_none_or(show_running) {
             return None;
         }
         let services = services.map_err(|error| match error {
@@ -44,7 +45,7 @@ impl App {
     }
 
     /// Runs until the user quits it.
-    pub fn run(self, first: Show, is_smoke_test: bool) -> ExitCode {
+    pub fn run(self, first: Option<Show>, is_smoke_test: bool) -> ExitCode {
         let has_failed = Rc::new(Cell::new(false));
         let services = self.services.as_ref();
         let services = services.map(ServiceRuntime::handle).map_err(Clone::clone);

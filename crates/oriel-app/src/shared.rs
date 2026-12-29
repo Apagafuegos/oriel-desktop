@@ -68,7 +68,10 @@ impl Shared {
             Event::BrowsersChanged | Event::BrowserAsks => {
                 self.browsers.update(cx, |it, cx| it.load(cx));
             }
+            Event::PasskeyStored => self.watch.update(cx, |it, cx| it.sync(cx)),
             Event::VaultChanged
+            | Event::PasskeyAsks
+            | Event::PasskeysChanged
             | Event::Online(_)
             | Event::Show(_)
             | Event::PreferencesChanged

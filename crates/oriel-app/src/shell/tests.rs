@@ -8,6 +8,7 @@ mod support;
 
 mod agent_approval;
 mod agents;
+mod passkey;
 
 use std::sync::Arc;
 use std::time::Duration;

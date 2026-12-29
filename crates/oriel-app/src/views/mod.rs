@@ -11,6 +11,7 @@ pub mod launcher;
 mod look;
 pub mod nav;
 mod organize;
+pub mod passkey;
 pub mod permit;
 mod picked;
 mod settings;

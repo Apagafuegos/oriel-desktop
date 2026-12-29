@@ -5,6 +5,7 @@ mod clipboard;
 mod hardening;
 mod hotkey;
 mod language;
+mod passkeys;
 
 use std::path::PathBuf;
 
@@ -13,6 +14,10 @@ pub use clipboard::{Cleared, Clipboard, ClipboardError};
 pub use hardening::harden;
 pub use hotkey::{DEFAULT_HOTKEY, Hotkey, HotkeyState, is_hotkey};
 pub use language::language;
+pub use passkeys::{
+    NewPasskey, NoProvider, PasskeyDesk, PasskeyProvider, PasskeySignIn, ProviderError,
+    ProviderState, Refusal, RequestId, ShownPasskey, Signed, UserCheck, passkey_provider,
+};
 
 /// Where the app keeps its files. `ORIEL_DATA_DIR` moves it, for a second account or a test.
 #[must_use]
