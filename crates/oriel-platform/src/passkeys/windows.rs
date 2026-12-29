@@ -50,6 +50,8 @@ use super::{
 /// Also in `packaging/windows/package/AppxManifest.xml`.
 static CLASS: GUID = GUID::from_u128(0x5b0d7a86_5a3e_4c0f_9f37_2f1c7d0e84b1);
 const LOGO: &str = include_str!("../../../../packaging/icon.svg");
+/// Windows takes no app without one, although Oriel never asks it for a passkey itself.
+const OWN_SITE: PCWSTR = w!("apagafuegos.github.io");
 const PUBLIC_KEY: PCWSTR = w!("public-key");
 
 pub struct WindowsPasskeys(&'static Api);
@@ -225,8 +227,7 @@ impl PasskeyProvider for WindowsPasskeys {
         let options = AddOptions {
             name: w!("Oriel"),
             class: &raw const CLASS,
-            // Oriel asks Windows for no passkey itself.
-            own_site: PCWSTR::null(),
+            own_site: OWN_SITE,
             light_logo: PCWSTR(logo.as_ptr()),
             dark_logo: PCWSTR(logo.as_ptr()),
             info_len: length(&info),
