@@ -36,8 +36,8 @@ try {
     $made = New-SelfSignedCertificate -Type Custom -Subject 'CN=Apagafuegos' -KeyUsage DigitalSignature `
       -CertStoreLocation Cert:\CurrentUser\My -NotAfter (Get-Date).AddDays(7) `
       -TextExtension '2.5.29.37={text}1.3.6.1.5.5.7.3.3', '2.5.29.19={text}'
-    Export-PfxCertificate $made $key -Password (ConvertTo-SecureString $password -AsPlainText -Force) | Out-Null
-    Export-Certificate $made $certificate | Out-Null
+    Export-PfxCertificate -Cert $made -FilePath $key -Password (ConvertTo-SecureString $password -AsPlainText -Force) | Out-Null
+    Export-Certificate -Cert $made -FilePath $certificate | Out-Null
     Remove-Item "Cert:\CurrentUser\My\$($made.Thumbprint)"
   }
   Run makeappx 'pack', '/o', '/nv', '/d', $folder, '/p', "$Output\oriel.msix"
