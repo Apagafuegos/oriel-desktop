@@ -8,6 +8,7 @@ use oriel_ui::gpui::{
 };
 use oriel_ui::{Moves, Px, Typeset, icon, mark, palette, radius, space, tooltip, typography, u};
 
+use super::dragging::Dragged;
 use crate::copying::keys;
 use crate::texts::{Message, Text, m, t};
 
@@ -141,6 +142,7 @@ fn more_below(scroll: ScrollHandle, ground: Hsla) -> impl IntoElement {
 }
 
 type OnGo = std::rc::Rc<dyn Fn(Place, &mut Window, &mut App)>;
+type OnDrop = std::rc::Rc<dyn Fn(Place, Vec<String>, &mut Window, &mut App)>;
 type OnLock = Box<dyn Fn(&ClickEvent, &mut Window, &mut App)>;
 
 /// The rail. Shows only icons where there is little room.
@@ -153,6 +155,7 @@ pub struct Nav {
     scroll: ScrollHandle,
     on_go: OnGo,
     on_lock: OnLock,
+    on_drop: Option<OnDrop>,
 }
 
 impl Nav {
@@ -174,7 +177,17 @@ impl Nav {
             scroll,
             on_go: std::rc::Rc::new(on_go),
             on_lock: Box::new(on_lock),
+            on_drop: None,
         }
+    }
+
+    /// Takes the ids of the items that the user drops on a folder or a tag.
+    pub fn on_drop(
+        mut self,
+        on_drop: impl Fn(Place, Vec<String>, &mut Window, &mut App) + 'static,
+    ) -> Self {
+        self.on_drop = Some(std::rc::Rc::new(on_drop));
+        self
     }
 
     /// Whether there is a place for agents.
@@ -285,7 +298,24 @@ impl Nav {
     ) -> AnyElement {
         let on_go = self.on_go.clone();
         let count = self.index.items.iter().filter(|it| place.has(it)).count();
+        let it = palette(cx);
+        let takes = matches!(place, Place::Folder(_) | Place::NoFolder | Place::Tag(_));
+        let on_drop = self.on_drop.clone().filter(|_| takes);
         self.entry(id, image, label, Some(count), self.place == place, cx)
+            .when_some(on_drop, |this, on_drop| {
+                let (to, wants) = (place.clone(), place.clone());
+                this.can_drop(move |it, _, _| {
+                    // Those that are there already would not change.
+                    it.downcast_ref::<Dragged>()
+                        .is_some_and(|it| it.items().any(|it| !wants.has(it)))
+                })
+                .drag_over::<Dragged>(move |style, _, _, _| {
+                    style.bg(it.rail_active).border_color(it.rail_fg)
+                })
+                .on_drop(move |dragged: &Dragged, window, cx| {
+                    on_drop(to.clone(), dragged.ids(), window, cx);
+                })
+            })
             .on_click(move |_, window, cx| on_go(place.clone(), window, cx))
             .into_any_element()
     }

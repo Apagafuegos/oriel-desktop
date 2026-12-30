@@ -6,6 +6,7 @@ pub mod agent_approval;
 pub mod agents;
 mod detail;
 pub mod door;
+pub mod dragging;
 mod form;
 pub mod launcher;
 mod look;
