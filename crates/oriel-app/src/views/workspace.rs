@@ -5,12 +5,16 @@ use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Duration;
 
-use oriel_services::requests::{DeclineBiometrics, GetBiometrics, GetIndex, TurnOnBiometrics};
-use oriel_services::{BiometricSetup, Draft, Index, ItemKind, ItemSummary, Search, ServiceError};
+use oriel_services::requests::{
+    ChangeItems, DeclineBiometrics, GetBiometrics, GetIndex, TurnOnBiometrics,
+};
+use oriel_services::{
+    Arrange, BiometricSetup, Draft, Index, ItemKind, ItemSummary, Search, ServiceError,
+};
 use oriel_ui::gpui::prelude::*;
 use oriel_ui::gpui::{
     AnyElement, App, ClickEvent, Context, Entity, EventEmitter, FocusHandle, Role, ScrollHandle,
-    ScrollStrategy, SharedString, Task, Toggled, UniformListScrollHandle, Window, div, px,
+    ScrollStrategy, SharedString, Task, Toggled, UniformListScrollHandle, Window, div, point, px,
     uniform_list,
 };
 use oriel_ui::{
@@ -20,6 +24,7 @@ use oriel_ui::{
 
 use super::agents::AgentsPage;
 use super::detail::{Detail, DetailEvent};
+use super::dragging::{DragChip, Dragged};
 use super::form::{FormEvent, ItemForm};
 use super::look::{copy_label, main_field, short_labels, signs, tile_of};
 use super::nav::{KINDS, NARROW_RAIL, Nav, Place, RAIL, icon_of, type_name};
@@ -336,6 +341,7 @@ impl Workspace {
                     Ok(index) => {
                         // It may be about what has just changed.
                         let told = this.told.take();
+                        let (place, before) = (this.place.clone(), this.shown_ids());
                         this.search = Search::new(index.clone());
                         this.index = index;
                         this.is_loaded = true;
@@ -344,7 +350,11 @@ impl Workspace {
                             this.place = Place::All;
                         }
                         this.show_wanted(window, cx);
-                        this.fill(window, cx);
+                        if this.place == place {
+                            this.refill(&before, window, cx);
+                        } else {
+                            this.fill(window, cx);
+                        }
                         this.told = told.or(this.told.take());
                         this.renew_picked(window, cx);
                         if let Some(organizer) = &this.organizer {
@@ -373,8 +383,41 @@ impl Workspace {
         .detach();
     }
 
-    /// Finds the rows for the place and the query, and keeps the selection where it is still there.
-    fn fill(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub fn shown_ids(&self) -> Vec<String> {
+        let rows = self.rows.iter();
+        rows.map(|it| self.index.items[*it].id.clone()).collect()
+    }
+
+    /// Finds the rows again after a change of the vault. The user stays where they are in the list,
+    /// also when the open item or rows above have gone. `before` is what the list had.
+    fn refill(&mut self, before: &[String], window: &mut Window, cx: &mut Context<Self>) {
+        self.find(cx);
+        let now = self.shown_ids();
+        let height = u(Px(ROW)).to_pixels(window.rem_size());
+        let handle = self.scroll.0.borrow().base_handle.clone();
+        let offset = handle.offset();
+        let top = (-offset.y / height).max(0.0);
+        // At the very top, what is new there comes into view.
+        if top > 0.0
+            && let Some((from, to)) = moved(before, &now, top as usize)
+        {
+            let by = height * (to as f32 - from as f32);
+            handle.set_offset(point(offset.x, (offset.y - by).min(px(0.0))));
+        }
+        let selected = self.selected.as_ref();
+        if !now.iter().any(|it| Some(it) == selected) {
+            let at = before.iter().position(|it| Some(it) == selected);
+            let next = at.and_then(|at| nearest(before, &now, at));
+            let next = next.or_else(|| now.first()).cloned();
+            // A form stays, whatever happens to the list beside it.
+            self.is_item_open &= matches!(self.adding, Adding::Form(_));
+            self.select(next, window, cx);
+        }
+        cx.notify();
+    }
+
+    /// Finds the rows for the place and the query.
+    fn find(&mut self, cx: &App) {
         let query = self.query.read(cx).value();
         let found = self.search.find(&query);
         let has = |at: &usize| {
@@ -382,6 +425,11 @@ impl Workspace {
             item.is_some_and(|it| self.place.has(it))
         };
         self.rows = found.into_iter().filter(has).collect();
+    }
+
+    /// Shows the rows of another place or query, and keeps the selection if it is among them.
+    fn fill(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.find(cx);
         let selected = self.selected.as_ref();
         if !self
             .rows
@@ -407,7 +455,11 @@ impl Workspace {
         if !self.place.has(item) {
             self.place = Place::All;
         }
-        self.query.update(cx, |it, cx| it.set_value("", window, cx));
+        // A search that finds it stays.
+        self.find(cx);
+        if !self.rows.iter().any(|it| self.index.items[*it].id == id) {
+            self.query.update(cx, |it, cx| it.set_value("", window, cx));
+        }
         self.select(Some(id.clone()), window, cx);
         self.fill(window, cx);
         self.is_item_open = true;
@@ -706,6 +758,58 @@ impl Workspace {
         });
     }
 
+    /// Puts items into a folder, or adds a tag to them.
+    pub fn drop_on(
+        &mut self,
+        place: Place,
+        ids: Vec<String>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.leave(window, cx, move |this, _, cx| {
+            let mut change = Arrange::default();
+            match &place {
+                Place::Folder(id) => change.folder = Some(Some(id.clone())),
+                Place::NoFolder => change.folder = Some(None),
+                Place::Tag(tag) => change.add_tags.push(tag.clone()),
+                _ => return,
+            }
+            let answer = this.services.call(ChangeItems::Arrange {
+                ids: ids.clone(),
+                change,
+                new_folder: None,
+            });
+            let ids = ids.clone();
+            cx.spawn(async move |this, cx| {
+                let answer = answer.await;
+                let _ = this.update(cx, |this, cx| match answer {
+                    Ok(changed) => {
+                        // Others may have been picked meanwhile.
+                        if ids.len() == this.picked.len()
+                            && ids.iter().all(|it| this.picked.contains(it))
+                        {
+                            this.unpick(cx);
+                        }
+                        this.tell(count(Text::PickDone, changed), cx);
+                    }
+                    Err(error) => this.tell(error_text(error), cx),
+                });
+            })
+            .detach();
+            cx.notify();
+        });
+    }
+
+    /// Positions in the index of what is picked.
+    fn picked_rows(&self) -> Rc<[usize]> {
+        if self.picked.is_empty() {
+            return Rc::default();
+        }
+        let items = self.index.items.iter().enumerate();
+        let picked = items.filter(|(_, it)| self.picked.contains(&it.id));
+        picked.map(|(at, _)| at).collect()
+    }
+
     /// How many are picked, below the list so that no row moves.
     fn pick_bar(&self, has_two_panes: bool, cx: &mut Context<Self>) -> Option<AnyElement> {
         if !self.is_picking {
@@ -937,8 +1041,15 @@ impl Workspace {
         }
     }
 
-    fn row(&self, at: usize, has_keys: bool, cx: &Context<Self>) -> Option<AnyElement> {
-        let item: &ItemSummary = self.index.items.get(*self.rows.get(at)?)?;
+    fn row(
+        &self,
+        at: usize,
+        picked: &Rc<[usize]>,
+        has_keys: bool,
+        cx: &Context<Self>,
+    ) -> Option<AnyElement> {
+        let position = *self.rows.get(at)?;
+        let item: &ItemSummary = self.index.items.get(position)?;
         let it = palette(cx);
         let is_adding = match &self.adding {
             Adding::No => false,
@@ -1014,7 +1125,20 @@ impl Workspace {
             .children(self.row_copy(at, item, cx))
             .on_click(cx.listener(move |this, event, window, cx| {
                 this.click(id.clone(), event, window, cx);
-            }));
+            }))
+            .when(item.deleted_at.is_none(), |this| {
+                // All that is picked goes along with it, if it is picked, too.
+                let items = if is_picked {
+                    picked.clone()
+                } else {
+                    Rc::new([position])
+                };
+                let index = self.index.clone();
+                this.on_drag(Dragged { index, items }, |dragged, grip, _, cx| {
+                    let label = dragged.label();
+                    cx.new(|_| DragChip { label, grip })
+                })
+            });
         Some(row.into_any_element())
     }
 
@@ -1122,8 +1246,9 @@ impl Workspace {
                 // Keys move the selection, so that is where the focus shows.
                 let has_keys =
                     this.list_focus.is_focused(window) && window.last_input_was_keyboard();
+                let picked = this.picked_rows();
                 range
-                    .filter_map(|at| this.row(at, has_keys, cx))
+                    .filter_map(|at| this.row(at, &picked, has_keys, cx))
                     .collect::<Vec<_>>()
             }),
         )
@@ -1228,6 +1353,24 @@ impl Workspace {
     }
 }
 
+/// Of the rows from the one at `at` on, the first that is still there, or else the last before it.
+fn nearest<'a>(before: &'a [String], now: &[String], at: usize) -> Option<&'a String> {
+    let now: HashSet<_> = now.iter().collect();
+    let (above, below) = before.split_at(at.min(before.len()));
+    let mut all = below.iter().chain(above.iter().rev());
+    all.find(|it| now.contains(it))
+}
+
+/// Where the row at `top` was and is. If it has gone, the same for the nearest one.
+fn moved(before: &[String], now: &[String], top: usize) -> Option<(usize, usize)> {
+    let id = nearest(before, now, top)?;
+    let at = |ids: &[String]| ids.iter().position(|it| it == id);
+    // Those that take the place of `top` move up to it.
+    let from = at(before)?;
+    let gone = from.saturating_sub(top);
+    Some((from - gone, at(now)?))
+}
+
 impl Render for Workspace {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let it = palette(cx);
@@ -1250,6 +1393,12 @@ impl Render for Workspace {
             },
             |_, window, cx| window.dispatch_action(Box::new(LockVault), cx),
         )
+        .on_drop({
+            let this = cx.entity().downgrade();
+            move |place, ids, window, cx| {
+                let _ = this.update(cx, |this, cx| this.drop_on(place, ids, window, cx));
+            }
+        })
         .agents(self.agents.read(cx).state.is_available)
         .render(cx);
         let states = self.states(cx);
@@ -1436,5 +1585,37 @@ impl Render for Workspace {
                     .when(has_two_panes || !self.is_item_open, |this| this.child(list))
                     .when(is_detail_shown, |this| this.child(detail)),
             })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{moved, nearest};
+
+    fn ids(text: &str) -> Vec<String> {
+        text.chars().map(String::from).collect()
+    }
+
+    #[test]
+    fn what_follows_takes_the_place_of_what_has_gone() {
+        let before = ids("abcdef");
+        let next = |now: &str, at| nearest(&before, &ids(now), at).cloned();
+        assert_eq!(next("abcdef", 2).as_deref(), Some("c"));
+        assert_eq!(next("abef", 2).as_deref(), Some("e"));
+        assert_eq!(next("ab", 4).as_deref(), Some("b"));
+        assert_eq!(next("", 0), None);
+    }
+
+    #[test]
+    fn the_list_moves_with_its_first_visible_row() {
+        let before = ids("abcdef");
+        // One above has gone.
+        assert_eq!(moved(&before, &ids("bcdef"), 3), Some((3, 2)));
+        // The first visible one has gone, and the next is in its place.
+        assert_eq!(moved(&before, &ids("abcef"), 3), Some((3, 3)));
+        // Below, nothing matters.
+        assert_eq!(moved(&before, &ids("abcd"), 1), Some((1, 1)));
+        // There is a new one above.
+        assert_eq!(moved(&before, &ids("xabcdef"), 1), Some((1, 2)));
     }
 }

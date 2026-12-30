@@ -258,6 +258,12 @@ fn from_a_new_account_to_a_locked_vault() {
     // Back to the items, and nothing is picked any more.
     cx.simulate_keystrokes("escape");
     assert!(open.read_with(cx, |it, _| it.organizer()).is_none());
+    // Dropping items on a tag is the same as choosing it.
+    let ids = open.read_with(cx, |it, _| it.shown_ids());
+    let tag = Place::Tag("Free time".to_owned());
+    let all = ids.len();
+    open.update_in(cx, |it, window, cx| it.drop_on(tag, ids, window, cx));
+    wait(cx, |cx| tags(cx) == [("Free time".to_owned(), all)]);
     drop(open);
 
     cx.simulate_keystrokes(&secondary("l"));
